@@ -1,9 +1,11 @@
 import { app, BrowserWindow, shell } from 'electron'
 import { join } from 'node:path'
 import { registerIpc, validateAllSessions } from './ipc'
+import { registerAudioScheme, registerAudioProtocol } from './core/audio-proxy'
 
 // 固定应用数据目录名，保证开发版与安装版共用同一份登录态
 app.setName('gcmusic')
+registerAudioScheme()
 
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
@@ -44,6 +46,7 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     registerIpc()
+    registerAudioProtocol()
     createWindow()
     // 启动时后台校验三平台登录态，不阻塞窗口
     void validateAllSessions()

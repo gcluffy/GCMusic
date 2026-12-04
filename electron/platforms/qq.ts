@@ -7,7 +7,7 @@
 import { randomUUID } from 'node:crypto'
 import QRCode from 'qrcode'
 import { http, HttpTimeoutError } from './http'
-import type { PlatformAdapter, QrSession, QrPollResult, UserInfo } from './types'
+import type { PlatformAdapter, QrSession, QrPollResult, UserInfo, Track, PlayUrl, Quality } from './types'
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
@@ -27,6 +27,14 @@ interface Credential {
   refresh_key?: string
   login_type?: number
   encrypt_uin?: string
+  openid?: string
+  unionid?: string
+  refresh_token?: string
+  access_token?: string
+  expired_at?: number
+  str_musicid?: string
+  musickey_create_time?: number
+  key_expires_in?: number
 }
 
 function extractCredential(reqData: any): Credential | null {
@@ -38,7 +46,15 @@ function extractCredential(reqData: any): Credential | null {
         musickey: String(c.musickey),
         refresh_key: c.refresh_key,
         login_type: c.loginType ?? (String(c.musickey).startsWith('W_X') ? 1 : 2),
-        encrypt_uin: c.encryptUin
+        encrypt_uin: c.encryptUin,
+        openid: c.openid,
+        unionid: c.unionid,
+        refresh_token: c.refresh_token,
+        access_token: c.access_token,
+        expired_at: Number(c.expired_at ?? 0),
+        str_musicid: c.str_musicid,
+        musickey_create_time: Number(c.musickeyCreateTime ?? 0),
+        key_expires_in: Number(c.keyExpiresIn ?? 0)
       }
     }
   }
@@ -55,11 +71,19 @@ function credentialToCookies(c: Credential): Record<string, string> {
     musickey: c.musickey,
     refresh_key: c.refresh_key ?? '',
     login_type: String(c.login_type ?? 0),
-    encrypt_uin: c.encrypt_uin ?? ''
+    encrypt_uin: c.encrypt_uin ?? '',
+    openid: c.openid ?? '',
+    unionid: c.unionid ?? '',
+    refresh_token: c.refresh_token ?? '',
+    access_token: c.access_token ?? '',
+    expired_at: String(c.expired_at ?? 0),
+    str_musicid: c.str_musicid ?? '',
+    musickey_create_time: String(c.musickey_create_time ?? 0),
+    key_expires_in: String(c.key_expires_in ?? 0)
   }
 }
 
-function cookiesToCredential(cookies: Record<string, string>): Credential | null {
+export function cookiesToCredential(cookies: Record<string, string>): Credential | null {
   const musicid = Number(cookies.musicid || cookies.qqmusic_uin || 0)
   const musickey = cookies.musickey || cookies.qqmusic_key || cookies.qm_keyst || ''
   if (!musicid || !musickey) return null
@@ -68,12 +92,28 @@ function cookiesToCredential(cookies: Record<string, string>): Credential | null
     musickey,
     refresh_key: cookies.refresh_key,
     login_type: Number(cookies.login_type || 0),
-    encrypt_uin: cookies.encrypt_uin
+    encrypt_uin: cookies.encrypt_uin,
+    openid: cookies.openid,
+    unionid: cookies.unionid,
+    refresh_token: cookies.refresh_token,
+    access_token: cookies.access_token,
+    expired_at: Number(cookies.expired_at || 0),
+    str_musicid: cookies.str_musicid,
+    musickey_create_time: Number(cookies.musickey_create_time || 0),
+    key_expires_in: Number(cookies.key_expires_in || 0)
   }
 }
 
 export class QQAdapter implements PlatformAdapter {
   readonly platform = 'qq' as const
+  private guid = randomUUID().replace(/-/g, '')
+
+  private searchId(): string {
+    const e = Math.floor(Math.random() * 20) + 1
+    return String(
+      e * 18014398509481984 + Math.floor(Math.random() * 4194304) * 4294967296 + (Date.now() % 86400000)
+    )
+  }
 
   private async musicu(
     module: string,
@@ -358,15 +398,148 @@ export class QQAdapter implements PlatformAdapter {
   async validateSession(cookies: Record<string, string>): Promise<UserInfo | null> {
     const cred = cookiesToCredential(cookies)
     if (!cred) return null
+    // musickey 过期时 vip_login_base 仍返回 code 0（全零字段），必须用 GetLoginUserInfo 判定
+    const login = await this.musicu('music.UserInfo.userInfoServer', 'GetLoginUserInfo', {}, { credential: cred })
+    if (login.code !== 0) return null
     const req = await this.musicu('VipLogin.VipLoginInter', 'vip_login_base', {}, { credential: cred })
-    if (req.code !== 0) return null
-    const d = req.data ?? {}
-    const vip = (d.svip ?? 0) > 0 || (d.star ?? 0) > 0 || (d.ystar ?? 0) > 0
+    const d = req.code === 0 ? (req.data ?? {}) : {}
+    const vip =
+      (d.svip ?? 0) > 0 || (d.star ?? 0) > 0 || (d.ystar ?? 0) > 0 ||
+      (d.userinfo?.svip ?? 0) > 0 || (d.userinfo?.star ?? 0) > 0 ||
+      Number(d.vip_type ?? d.vipType ?? 0) > 0 || !!d.identity?.length
     return {
       userId: String(cred.musicid),
-      nickname: d.userinfo?.nickname || d.nickname || undefined,
+      nickname: login.data?.nickname || d.userinfo?.nickname || d.nickname || undefined,
       vip,
-      vipLabel: vip ? ((d.svip ?? 0) > 0 ? '超级会员' : '绿钻') : undefined
+      vipLabel: vip ? ((d.svip ?? 0) > 0 || (d.userinfo?.svip ?? 0) > 0 ? '超级会员' : '绿钻') : undefined
     }
+  }
+
+  /**
+   * musickey 过期后自动刷新（协议参考 luren-dc/QQMusicApi refresh_credential）。
+   * 微信登录(type 1)需要 openid/refresh_token/unionid；QQ登录(type 2)需要 openid/access_token/refresh_token。
+   * 旧版登录态未保存这些字段时无法刷新，返回 null 由 UI 引导重新扫码。
+   */
+  async refreshSession(cookies: Record<string, string>): Promise<Record<string, string> | null> {
+    const cred = cookiesToCredential(cookies)
+    if (!cred?.refresh_key || !cred.openid || !cred.refresh_token) return null
+    const param: Record<string, unknown> =
+      cred.login_type === 1
+        ? {
+            openid: cred.openid,
+            refresh_token: cred.refresh_token,
+            str_musicid: cred.str_musicid || String(cred.musicid),
+            musickey: cred.musickey,
+            unionid: cred.unionid ?? '',
+            refresh_key: cred.refresh_key,
+            loginMode: 2
+          }
+        : {
+            openid: cred.openid,
+            access_token: cred.access_token ?? '',
+            refresh_token: cred.refresh_token,
+            expired_in: cred.expired_at ?? 0,
+            musicid: cred.musicid,
+            musickey: cred.musickey,
+            refresh_key: cred.refresh_key,
+            loginMode: 2
+          }
+    const req = await this.musicu('music.login.LoginServer', 'Login', param, {
+      credential: cred,
+      extraComm: { tmeLoginType: cred.login_type }
+    })
+    if (req.code !== 0) return null
+    const fresh = extractCredential(req.data)
+    if (!fresh) return null
+    // 刷新响应可能不回传 openid 等字段，保留旧值
+    const merged: Credential = {
+      ...cred,
+      ...fresh,
+      openid: fresh.openid || cred.openid,
+      unionid: fresh.unionid || cred.unionid,
+      refresh_token: fresh.refresh_token || cred.refresh_token,
+      access_token: fresh.access_token || cred.access_token,
+      expired_at: fresh.expired_at || cred.expired_at,
+      str_musicid: fresh.str_musicid || cred.str_musicid
+    }
+    return credentialToCookies(merged)
+  }
+
+  async search(keyword: string, page: number, cookies: Record<string, string>): Promise<Track[]> {
+    const cred = cookiesToCredential(cookies)
+    const req = await this.musicu(
+      'music.adaptor.SearchAdaptor',
+      'do_search_v2',
+      {
+        searchid: this.searchId(),
+        search_type: 100,
+        page_num: 30,
+        query: keyword,
+        page_id: page,
+        highlight: false,
+        grp: true
+      },
+      { credential: cred }
+    )
+    if (req.code !== 0) return []
+    const container = req.data?.body?.item_song
+    const list = container?.list ?? container?.items ?? (Array.isArray(container) ? container : [])
+    return list.map((s: any) => {
+      const albumMid = s.album?.mid ?? ''
+      return {
+        uid: `qq:${s.mid}`,
+        platform: 'qq' as const,
+        platformSongId: s.mid,
+        name: String(s.name ?? s.title ?? '').replace(/<\/?em>/g, ''),
+        artists: (s.singer ?? []).map((a: any) => a.name),
+        album: s.album?.name ?? '',
+        durationMs: (s.interval ?? 0) * 1000,
+        cover: albumMid ? `https://y.gtimg.cn/music/photo_new/T002R300x300M000${albumMid}.jpg` : undefined,
+        vipOnly: (s.pay?.pay_play ?? 0) === 1,
+        extra: { mediaMid: s.file?.media_mid ?? '' }
+      }
+    })
+  }
+
+  async getPlayUrl(track: Track, quality: Quality, cookies: Record<string, string>): Promise<PlayUrl | null> {
+    const cred = cookiesToCredential(cookies)
+    const mid = track.platformSongId
+    const mediaMid = track.extra?.mediaMid || mid
+    const tiers: { q: Quality; prefix: string; ext: string; useMedia: boolean }[] = [
+      { q: 'lossless', prefix: 'F000', ext: '.flac', useMedia: true },
+      { q: 'exhigh', prefix: 'M800', ext: '.mp3', useMedia: false },
+      { q: 'standard', prefix: 'M500', ext: '.mp3', useMedia: false }
+    ]
+    const start = tiers.findIndex((t) => t.q === quality)
+    for (const tier of tiers.slice(start)) {
+      const filename = tier.useMedia
+        ? `${tier.prefix}${mediaMid}${tier.ext}`
+        : `${tier.prefix}${mid}${mid}${tier.ext}`
+      const req = await this.musicu(
+        'music.vkey.GetVkey',
+        'UrlGetVkey',
+        {
+          uin: String(cred?.musicid ?? 0),
+          filename: [filename],
+          guid: this.guid,
+          songmid: [mid],
+          songtype: [0],
+          ctx: 0
+        },
+        { credential: cred }
+      )
+      if (req.code !== 0) continue
+      const info = req.data?.midurlinfo?.[0]
+      if (!info?.purl) continue
+      const sip = (req.data?.sip ?? []).find((s: string) => s.startsWith('https')) ?? 'https://isure.stream.qqmusic.qq.com/'
+      return {
+        url: sip + info.purl,
+        headers: { Referer: 'https://y.qq.com/', 'User-Agent': UA },
+        quality: tier.q,
+        isTrial: false,
+        expiresAt: Date.now() + (req.data?.expiration ?? 3600) * 1000
+      }
+    }
+    return null
   }
 }

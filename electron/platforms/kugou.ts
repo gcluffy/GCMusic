@@ -3,10 +3,11 @@
  * 协议参考: MakcRe/KuGouMusicApi (web 签名登录)
  * 登录: login-user.kugou.com/v2/qrcode -> /v2/get_userinfo_qrcode (status 4 直接返回 token)
  */
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomUUID, publicEncrypt, constants, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import QRCode from 'qrcode'
 import { http } from './http'
-import type { PlatformAdapter, QrSession, QrPollResult, UserInfo } from './types'
+import { deviceStore } from '../core/device-store'
+import type { PlatformAdapter, QrSession, QrPollResult, UserInfo, Track, PlayUrl, Quality } from './types'
 
 const WEB_SALT = 'NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt'
 const ANDROID_SALT = 'OIlwieks28dk2k092lksi2UIkp'
@@ -14,6 +15,9 @@ const APPID = 1005
 const SRCAPPID = 2919
 const CLIENTVER = 20489
 const UA = 'Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi'
+const BROWSER_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+const RSA_PEM = `-----BEGIN PUBLIC KEY-----\nMIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDIAG7QOELSYoIJvTFJhMpe1s/gbjDJX51HBNnEl5HXqTW6lQ7LC8jr9fWZTwusknp+sVGzwd40MwP6U5yDE27M/X1+UR4tvOGOqp94TJtQ1EPnWGWXngpeIW5GxoQGao1rmYWAu6oi1z9XkChrsUdC6DJE5E221wf/4WLFxwAtRQIDAQAB\n-----END PUBLIC KEY-----`
 
 function md5(text: string): string {
   return createHash('md5').update(text, 'utf8').digest('hex')
@@ -74,8 +78,86 @@ function toQuery(params: Record<string, string | number>): string {
     .join('&')
 }
 
+function aesEncryptBody(data: unknown): { key: string; str: string } {
+  const key = Math.random().toString(36).slice(2, 8).toLowerCase()
+  const digest = md5(key)
+  const cipher = createCipheriv('aes-128-cbc', Buffer.from(digest.slice(0, 16)), Buffer.from(digest.slice(16, 32)))
+  return {
+    key,
+    str: Buffer.concat([cipher.update(JSON.stringify(data), 'utf8'), cipher.final()]).toString('base64')
+  }
+}
+
+function aesDecryptBody(str: string, key: string): any {
+  const digest = md5(key)
+  const decipher = createDecipheriv('aes-128-cbc', Buffer.from(digest.slice(0, 16)), Buffer.from(digest.slice(16, 32)))
+  return JSON.parse(Buffer.concat([decipher.update(Buffer.from(str, 'base64')), decipher.final()]).toString('utf8'))
+}
+
 export class KugouAdapter implements PlatformAdapter {
   readonly platform = 'kugou' as const
+  private deviceMid = guidToMid(randomUUID())
+  private dfidPromise: Promise<string> | null = null
+
+  /**
+   * 获取 dfid（取播放地址必需）：
+   * 本地缓存优先 → 注册设备 → 随机 dfid 兜底（注册接口被风控时实测仍可用）。
+   * 成功后持久化，避免每次运行重复注册触发风控。
+   */
+  private obtainDfid(): Promise<string> {
+    if (!this.dfidPromise) {
+      this.dfidPromise = (async () => {
+        const saved = deviceStore.get().dfid
+        if (saved) return saved
+        const registered = await this.registerDeviceRequest().catch(() => null)
+        const dfid = registered || randomBytes(12).toString('hex').toUpperCase()
+        deviceStore.save({ dfid })
+        return dfid
+      })().catch((err) => {
+        this.dfidPromise = null
+        throw err
+      })
+    }
+    return this.dfidPromise
+  }
+
+  /** 注册设备请求；风控返回空 data 时返回 null，由上层走随机兜底 */
+  private async registerDeviceRequest(): Promise<string | null> {
+    const guid = randomUUID()
+    const dataMap = {
+      availableRamSize: 4983533568, availableRomSize: 48114719, availableSDSize: 48114717,
+      basebandVer: '', batteryLevel: 100, batteryStatus: 3, brand: 'Redmi', buildSerial: 'unknown',
+      device: 'marble', imei: guid, imsi: '', manufacturer: 'Xiaomi', uuid: guid,
+      accelerometer: false, accelerometerValue: '', gravity: false, gravityValue: '',
+      gyroscope: false, gyroscopeValue: '', light: false, lightValue: '',
+      magnetic: false, magneticValue: '', orientation: false, orientationValue: '',
+      pressure: false, pressureValue: '', step_counter: false, step_counterValue: '',
+      temperature: false, temperatureValue: ''
+    }
+    const aes = aesEncryptBody(dataMap)
+    const p = publicEncrypt(
+      { key: RSA_PEM, padding: constants.RSA_PKCS1_PADDING },
+      Buffer.from(JSON.stringify({ aes: aes.key, uid: 0, token: '' }))
+    ).toString('hex')
+    const params: Record<string, string | number> = {
+      ...defaultParams(this.deviceMid),
+      part: 1, platid: 1, p
+    }
+    params.signature = signAndroid(params, aes.str)
+    const res = await http(`https://userservice.kugou.com/risk/v3/r_register_dev?${toQuery(params)}`, {
+      method: 'POST',
+      headers: { ...deviceHeaders(this.deviceMid, params.clienttime), 'Content-Type': 'text/plain' },
+      body: aes.str,
+      timeoutMs: 15000
+    })
+    let body: any
+    try {
+      body = aesDecryptBody(res.body.toString('base64'), aes.key)
+    } catch {
+      return null
+    }
+    return body?.status === 1 && body?.data?.dfid ? String(body.data.dfid) : null
+  }
 
   async createQrLogin(): Promise<QrSession> {
     const mid = guidToMid(randomUUID())
@@ -171,6 +253,124 @@ export class KugouAdapter implements PlatformAdapter {
       nickname: d.nickname || d.user_name || undefined,
       vip,
       vipLabel: vip ? '酷狗VIP' : undefined
+    }
+  }
+
+  async search(keyword: string, page: number, cookies: Record<string, string>): Promise<Track[]> {
+    const mid = cookies.mid || cookies.KUGOU_API_MID || this.deviceMid
+    const params: Record<string, string | number> = {
+      ...defaultParams(mid, cookies),
+      keyword, page, pagesize: 30, platform: 'AndroidFilter',
+      iscorrection: 1, privilegefilter: 0, area_code: 1, dopicfull: 1
+    }
+    params.signature = signAndroid(params)
+    const res = await http(`https://gateway.kugou.com/v2/search/song?${toQuery(params)}`, {
+      headers: { ...deviceHeaders(mid, params.clienttime), 'x-router': 'complexsearch.kugou.com' },
+      cookies,
+      timeoutMs: 15000
+    })
+    const body = res.json<any>()
+    if (body?.status !== 1) return []
+    return (body.data?.lists ?? []).map((s: any) => ({
+      uid: `kugou:${String(s.FileHash).toLowerCase()}`,
+      platform: 'kugou' as const,
+      platformSongId: String(s.FileHash).toLowerCase(),
+      name: s.SongName ?? '',
+      artists: String(s.SingerName ?? '').split(',').map((x: string) => x.trim()).filter(Boolean),
+      album: s.AlbumName ?? '',
+      durationMs: (s.Duration ?? 0) * 1000,
+      cover: s.Image ? String(s.Image).replace('{size}', '400') : undefined,
+      vipOnly: Number(s.PayType ?? 0) >= 3,
+      extra: {
+        albumAudioId: String(s.MixSongID ?? s.Audioid ?? 0),
+        albumId: String(s.AlbumID ?? 0)
+      }
+    }))
+  }
+
+  async getPlayUrl(track: Track, quality: Quality, cookies: Record<string, string>): Promise<PlayUrl | null> {
+    const dfid = await this.obtainDfid()
+    const mid = cookies.mid || cookies.KUGOU_API_MID || this.deviceMid
+    const hash = track.platformSongId.toLowerCase()
+    const tiers: { q: Quality; value: string | number }[] = [
+      { q: 'lossless', value: 'flac' },
+      { q: 'exhigh', value: 320 },
+      { q: 'standard', value: 128 }
+    ]
+    const start = tiers.findIndex((t) => t.q === quality)
+    for (const tier of tiers.slice(start)) {
+      const params: Record<string, string | number> = {
+        ...defaultParams(mid, cookies),
+        dfid,
+        album_id: Number(track.extra?.albumId ?? 0),
+        area_code: 1,
+        hash,
+        ssa_flag: 'is_fromtrack',
+        version: 11430,
+        page_id: 151369488,
+        quality: tier.value,
+        album_audio_id: Number(track.extra?.albumAudioId ?? 0),
+        behavior: 'play',
+        pid: 2,
+        cmd: 26,
+        pidversion: 3001,
+        IsFreePart: 0,
+        ppage_id: '463467626,350369493,788954147',
+        cdnBackup: 1,
+        module: '',
+        clientver: 11430
+      }
+      params.key = md5(`${hash}57ae12eb6890223e355ccfcb74edf70d${params.appid}${mid}${cookies.userid || 0}`)
+      params.signature = signAndroid(params)
+      const res = await http(`https://gateway.kugou.com/v5/url?${toQuery(params)}`, {
+        headers: { ...deviceHeaders(mid, params.clienttime), dfid, 'x-router': 'trackercdn.kugou.com' },
+        cookies: { ...cookies, dfid, mid, KUGOU_API_MID: mid },
+        timeoutMs: 15000
+      })
+      const body = res.json<any>()
+      if (body?.errcode === 20028) {
+        // 风控要求重新注册设备：丢弃旧 dfid，重新获取后重试一次
+        this.dfidPromise = null
+        deviceStore.clearDfid()
+        const fresh = await this.obtainDfid()
+        params.dfid = fresh
+        params.signature = signAndroid(params)
+        const retry = await http(`https://gateway.kugou.com/v5/url?${toQuery(params)}`, {
+          headers: { ...deviceHeaders(mid, params.clienttime), dfid: fresh, 'x-router': 'trackercdn.kugou.com' },
+          cookies: { ...cookies, dfid: fresh, mid, KUGOU_API_MID: mid },
+          timeoutMs: 15000
+        })
+        const rb = retry.json<any>()
+        if (rb?.status === 1) {
+          const parsed = this.parseUrl(rb, track, tier.q)
+          if (parsed) return parsed
+        }
+        continue
+      }
+      if (body?.status !== 1) continue
+      const parsed = this.parseUrl(body, track, tier.q)
+      if (parsed) return parsed
+    }
+    return null
+  }
+
+  private parseUrl(body: any, track: Track, quality: Quality): PlayUrl | null {
+    // v5/url 实测返回扁平结构（url/backupUrl 直接在顶层），兼容 data 包裹两种形态
+    const d = body?.data ?? body ?? {}
+    const raw = Array.isArray(d.url) ? d.url[0] : d.url
+    const backup = Array.isArray(d.backupUrl) ? d.backupUrl[0] : d.backupUrl
+    const url = raw || backup
+    if (!url) return null
+    const endMs = d.hash_offset?.end_ms ?? 0
+    const isTrial = endMs > 0 && track.durationMs > 0 && endMs < track.durationMs - 5000
+    return {
+      url: String(url),
+      // 注意：http 音频地址不能带 https Referer，Electron net 会以 ERR_BLOCKED_BY_CLIENT 拦截
+      headers: { 'User-Agent': BROWSER_UA },
+      quality,
+      bitrate: d.bitrate,
+      isTrial,
+      expiresAt: Date.now() + 15 * 60 * 1000
     }
   }
 }

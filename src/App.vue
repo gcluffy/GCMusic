@@ -1,9 +1,15 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { onMounted, ref } from 'vue'
 import LoginView from './views/LoginView.vue'
+import SearchView from './views/SearchView.vue'
+import PlayerBar from './components/PlayerBar.vue'
+import QueueDrawer from './components/QueueDrawer.vue'
 import { useSessionStore } from './stores/session'
+import { usePlayerStore } from './stores/player'
 
 const store = useSessionStore()
+const player = usePlayerStore()
+const view = ref<'login' | 'search'>('login')
 onMounted(() => void store.load())
 </script>
 
@@ -15,15 +21,22 @@ onMounted(() => void store.load())
         <span>GCMusic</span>
       </div>
       <nav>
-        <div class="nav-item active">账号登录</div>
-        <div class="nav-item disabled" title="M2 阶段开放">聚合搜索</div>
-        <div class="nav-item disabled" title="M2 阶段开放">正在播放</div>
+        <div class="nav-item" :class="{ active: view === 'login' }" @click="view = 'login'">账号登录</div>
+        <div class="nav-item" :class="{ active: view === 'search' }" @click="view = 'search'">聚合搜索</div>
       </nav>
       <div class="sidebar-footer">仅供个人自用<br />音源来自各平台官方服务</div>
     </aside>
-    <main class="content">
-      <LoginView />
-    </main>
+    <div class="main-col">
+      <main class="content">
+        <SearchView v-if="view === 'search'" />
+        <LoginView v-else />
+      </main>
+      <PlayerBar />
+    </div>
+    <QueueDrawer />
+    <div class="toasts">
+      <div v-for="t in player.toasts" :key="t.id" class="toast">{{ t.text }}</div>
+    </div>
   </div>
 </template>
 
@@ -67,16 +80,12 @@ nav {
   padding: 10px 12px;
   border-radius: 8px;
   color: var(--text-dim);
+  cursor: pointer;
 }
 
 .nav-item.active {
   background: var(--bg-hover);
   color: var(--text);
-}
-
-.nav-item.disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
 }
 
 .sidebar-footer {
@@ -88,9 +97,39 @@ nav {
   line-height: 1.6;
 }
 
+.main-col {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
 .content {
   flex: 1;
   overflow-y: auto;
   padding: 28px 32px;
+}
+
+.toasts {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  z-index: 50;
+  pointer-events: none;
+}
+
+.toast {
+  background: #222836;
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 8px 16px;
+  font-size: 13px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
 }
 </style>

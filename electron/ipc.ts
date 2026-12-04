@@ -4,6 +4,10 @@ import { NeteaseAdapter } from './platforms/netease'
 import { QQAdapter } from './platforms/qq'
 import { KugouAdapter } from './platforms/kugou'
 import { sessionStore } from './core/session-store'
+import { mergeTracks } from './core/source-resolver'
+import { resolveAndCache, setUrlResolver } from './core/audio-proxy'
+import { rateLimited } from './core/rate-limiter'
+import type { PlayUrl, Quality, Track } from './platforms/types'
 
 const adapters: Record<Platform, PlatformAdapter> = {
   netease: new NeteaseAdapter(),
@@ -37,16 +41,59 @@ export async function validateAllSessions(): Promise<void> {
         userCache[p] = null
         return
       }
-      try {
-        userCache[p] = await adapters[p].validateSession(saved.cookies)
-      } catch {
-        userCache[p] = null
-      }
+      userCache[p] = await validateWithRefresh(p, saved.cookies)
     })
   )
 }
 
+/** 校验登录态；失效时尝试刷新凭证并持久化，再校验一次 */
+async function validateWithRefresh(p: Platform, cookies: Record<string, string>): Promise<UserInfo | null> {
+  let user: UserInfo | null = null
+  try {
+    user = await adapters[p].validateSession(cookies)
+  } catch {
+    user = null
+  }
+  if (!user && adapters[p].refreshSession) {
+    try {
+      const fresh = await adapters[p].refreshSession!(cookies)
+      if (fresh) {
+        sessionStore.save(p, fresh)
+        user = await adapters[p].validateSession(fresh)
+      }
+    } catch {
+      // 刷新失败保持未登录态，UI 引导重新扫码
+    }
+  }
+  return user
+}
+
+/** 取播放地址；失败且平台支持刷新时，刷新凭证后重试一次（应对运行中 musickey 过期） */
+async function resolvePlayUrl(
+  track: Track,
+  quality: Quality,
+  fallbackCookies: Record<string, string>
+): Promise<PlayUrl | null> {
+  const adapter = adapters[track.platform]
+  const cookies = sessionStore.get(track.platform)?.cookies ?? fallbackCookies
+  let url = await rateLimited(track.platform, () => adapter.getPlayUrl(track, quality, cookies))
+  if (!url && adapter.refreshSession && sessionStore.get(track.platform)) {
+    try {
+      const fresh = await adapter.refreshSession(cookies)
+      if (fresh) {
+        sessionStore.save(track.platform, fresh)
+        url = await rateLimited(track.platform, () => adapter.getPlayUrl(track, quality, fresh))
+      }
+    } catch {
+      // 忽略刷新异常，按取址失败处理
+    }
+  }
+  return url
+}
+
 export function registerIpc(): void {
+  setUrlResolver((track, quality, cookies) => resolvePlayUrl(track, quality, cookies))
+
   ipcMain.handle('session:list', () => snapshot())
 
   ipcMain.handle('session:validateAll', async () => {
@@ -76,5 +123,32 @@ export function registerIpc(): void {
     sessionStore.clear(platform)
     userCache[platform] = null
     return snapshot()
+  })
+
+  ipcMain.handle('search:aggregate', async (_e, keyword: string, page: number = 1) => {
+    const loggedIn = new Set<Platform>(PLATFORMS.filter((p) => !!userCache[p]))
+    const errors: Partial<Record<Platform, string>> = {}
+    const results = await Promise.all(
+      PLATFORMS.map(async (p) => {
+        const cookies = sessionStore.get(p)?.cookies ?? {}
+        try {
+          return await rateLimited(p, () => adapters[p].search(keyword, page, cookies))
+        } catch (err: any) {
+          errors[p] = err?.message ?? '搜索失败'
+          return [] as Track[]
+        }
+      })
+    )
+    const groups = mergeTracks(results.flat(), loggedIn)
+    return { groups, errors }
+  })
+
+  ipcMain.handle('play:resolve', async (_e, track: Track, quality: Quality) => {
+    const cookies = sessionStore.get(track.platform)?.cookies ?? {}
+    try {
+      return await resolveAndCache(track, quality, cookies)
+    } catch {
+      return null
+    }
   })
 }

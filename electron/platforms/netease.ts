@@ -6,7 +6,7 @@
 import { createCipheriv, createPublicKey, randomBytes } from 'node:crypto'
 import QRCode from 'qrcode'
 import { http, cookieHeader } from './http'
-import type { PlatformAdapter, QrSession, QrPollResult, UserInfo } from './types'
+import type { PlatformAdapter, QrSession, QrPollResult, UserInfo, Track, PlayUrl, Quality } from './types'
 
 const IV = '0102030405060708'
 const PRESET_KEY = '0CoJUm6Qyw8W8jud'
@@ -125,5 +125,50 @@ export class NeteaseAdapter implements PlatformAdapter {
       vip: (body.account?.vipType ?? 0) > 0,
       vipLabel: (body.account?.vipType ?? 0) > 0 ? '黑胶VIP' : undefined
     }
+  }
+
+  async search(keyword: string, page: number, cookies: Record<string, string>): Promise<Track[]> {
+    const res = await this.request(
+      'cloudsearch/pc',
+      { s: keyword, type: 1, limit: 30, offset: (page - 1) * 30, total: true },
+      cookies
+    )
+    const body = res.json<any>()
+    const songs = body?.result?.songs ?? []
+    return songs.map((s: any) => ({
+      uid: `netease:${s.id}`,
+      platform: 'netease' as const,
+      platformSongId: String(s.id),
+      name: s.name,
+      artists: (s.ar ?? []).map((a: any) => a.name),
+      album: s.al?.name ?? '',
+      durationMs: s.dt ?? 0,
+      cover: s.al?.picUrl,
+      vipOnly: s.fee === 1 || s.fee === 4,
+      extra: {}
+    }))
+  }
+
+  async getPlayUrl(track: Track, quality: Quality, cookies: Record<string, string>): Promise<PlayUrl | null> {
+    const levels: Quality[] = ['lossless', 'exhigh', 'standard']
+    const start = levels.indexOf(quality)
+    for (const level of levels.slice(start)) {
+      const res = await this.request(
+        'song/enhance/player/url/v1',
+        { ids: `[${track.platformSongId}]`, level, encodeType: 'flac' },
+        cookies
+      )
+      const d = res.json<any>()?.data?.[0]
+      if (!d?.url) continue
+      return {
+        url: String(d.url).replace(/^http:/, 'https:'),
+        headers: { Referer: 'https://music.163.com/', 'User-Agent': UA },
+        quality: level,
+        bitrate: d.br,
+        isTrial: !!d.freeTrialInfo,
+        expiresAt: Date.now() + (d.expi ?? 1200) * 1000
+      }
+    }
+    return null
   }
 }
