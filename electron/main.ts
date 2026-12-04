@@ -2,6 +2,9 @@ import { app, BrowserWindow, shell } from 'electron'
 import { join } from 'node:path'
 import { registerIpc, validateAllSessions } from './ipc'
 
+// 固定应用数据目录名，保证开发版与安装版共用同一份登录态
+app.setName('gcmusic')
+
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
   app.quit()

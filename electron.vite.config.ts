@@ -21,6 +21,7 @@ export default defineConfig({
   },
   renderer: {
     root: '.',
+    base: './',
     plugins: [vue()],
     resolve: {
       alias: { '@': resolve(__dirname, 'src') }
