@@ -1,0 +1,58 @@
+:root {
+  --bg: #0f1115;
+  --bg-card: #171a21;
+  --bg-hover: #1f232d;
+  --border: #262b36;
+  --text: #e6e8ee;
+  --text-dim: #8b93a5;
+  --accent: #4f8cff;
+  --green: #3ecf8e;
+  --red: #ff6b6b;
+  --yellow: #f5c542;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  font-family: 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif;
+  font-size: 14px;
+  user-select: none;
+}
+
+button {
+  font-family: inherit;
+  cursor: pointer;
+  border: none;
+  border-radius: 8px;
+  padding: 8px 16px;
+  font-size: 13px;
+  background: var(--bg-hover);
+  color: var(--text);
+  transition: background 0.15s;
+}
+
+button:hover {
+  background: #2a3040;
+}
+
+button.primary {
+  background: var(--accent);
+  color: #fff;
+}
+
+button.primary:hover {
+  background: #669cff;
+}
+
+button.ghost {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+}
+
+button.ghost:hover {
+  color: var(--text);
+  border-color: var(--text-dim);
+}

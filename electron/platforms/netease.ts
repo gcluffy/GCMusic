@@ -1,0 +1,129 @@
+/**
+ * 网易云音乐适配器
+ * 协议参考: NeteaseCloudMusicApiEnhanced/api-enhanced (weapi)
+ * 登录: /weapi/login/qrcode/unikey -> 扫码轮询 /weapi/login/qrcode/client/login
+ */
+import { createCipheriv, createPublicKey, randomBytes } from 'node:crypto'
+import QRCode from 'qrcode'
+import { http, cookieHeader } from './http'
+import type { PlatformAdapter, QrSession, QrPollResult, UserInfo } from './types'
+
+const IV = '0102030405060708'
+const PRESET_KEY = '0CoJUm6Qyw8W8jud'
+const BASE62 = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+const PUBLIC_KEY_PEM = `-----BEGIN PUBLIC KEY-----
+MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDgtQn2JZ34ZC28NWYpAUd98iZ37BUrX/aKzmFbt7clFSs6sXqHauqKWqdtLkF2KexO40H1YTX8z2lSgBBOAxLsvaklV8k4cBFK9snQXE9/DDaFt6Rr7iVZMldczhC0JNgTz+SHXT6CBHuX3e9SdB1Ua44oncaTWz7OBGLbCiK45wIDAQAB
+-----END PUBLIC KEY-----`
+const UA =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 Edg/124.0.0.0'
+const DOMAIN = 'https://music.163.com'
+
+const jwk = createPublicKey(PUBLIC_KEY_PEM).export({ format: 'jwk' }) as { n: string; e: string }
+const RSA_N = BigInt('0x' + Buffer.from(jwk.n, 'base64url').toString('hex'))
+const RSA_E = BigInt('0x' + Buffer.from(jwk.e, 'base64url').toString('hex'))
+
+function modPow(base: bigint, exp: bigint, mod: bigint): bigint {
+  let result = 1n
+  let b = base % mod
+  let e = exp
+  while (e > 0n) {
+    if (e & 1n) result = (result * b) % mod
+    b = (b * b) % mod
+    e >>= 1n
+  }
+  return result
+}
+
+function aesCbc(text: string, key: string): string {
+  const cipher = createCipheriv('aes-128-cbc', Buffer.from(key, 'utf8'), Buffer.from(IV, 'utf8'))
+  return Buffer.concat([cipher.update(text, 'utf8'), cipher.final()]).toString('base64')
+}
+
+function rsaNoPad(text: string): string {
+  const m = BigInt('0x' + Buffer.from(text, 'utf8').toString('hex'))
+  return modPow(m, RSA_E, RSA_N).toString(16).padStart(256, '0')
+}
+
+function weapi(object: unknown): { params: string; encSecKey: string } {
+  const text = JSON.stringify(object)
+  let secretKey = ''
+  const rnd = randomBytes(16)
+  for (let i = 0; i < 16; i++) secretKey += BASE62.charAt(rnd[i] % 62)
+  return {
+    params: aesCbc(aesCbc(text, PRESET_KEY), secretKey),
+    encSecKey: rsaNoPad(secretKey.split('').reverse().join(''))
+  }
+}
+
+export class NeteaseAdapter implements PlatformAdapter {
+  readonly platform = 'netease' as const
+
+  private baseCookies: Record<string, string> = {
+    os: 'pc',
+    appver: '3.1.17.204416',
+    channel: 'netease',
+    osver: 'Microsoft-Windows-10-Professional-build-19045-64bit',
+    __remember_me: 'true',
+    _ntes_nuid: randomBytes(16).toString('hex')
+  }
+
+  private async request(path: string, data: unknown, cookies: Record<string, string> = {}) {
+    const enc = weapi(data)
+    const res = await http(`${DOMAIN}/weapi/${path}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Referer: `${DOMAIN}/`,
+        'User-Agent': UA
+      },
+      cookies: { ...this.baseCookies, ...cookies },
+      body: new URLSearchParams(enc).toString(),
+      timeoutMs: 15000
+    })
+    return res
+  }
+
+  async createQrLogin(): Promise<QrSession> {
+    const res = await this.request('login/qrcode/unikey', { type: 3 })
+    const body = res.json<{ code: number; unikey?: string }>()
+    if (body.code !== 200 || !body.unikey) {
+      throw new Error(`网易云二维码获取失败: ${JSON.stringify(body).slice(0, 200)}`)
+    }
+    const url = `${DOMAIN}/login?codekey=${body.unikey}`
+    return { key: body.unikey, qrDataUrl: await QRCode.toDataURL(url, { width: 220, margin: 1 }) }
+  }
+
+  async pollQrLogin(session: QrSession): Promise<QrPollResult> {
+    const res = await this.request('login/qrcode/client/login', { key: session.key, type: 3 })
+    const body = res.json<{ code: number; message?: string; nickname?: string }>()
+    switch (body.code) {
+      case 800:
+        return { status: 'expired', message: '二维码已过期' }
+      case 801:
+        return { status: 'waiting' }
+      case 802:
+        return { status: 'scanned', message: body.nickname ? `${body.nickname} 已扫码` : '已扫码，请在手机确认' }
+      case 803: {
+        const cookies = { ...this.baseCookies, ...res.setCookies }
+        if (!cookies.MUSIC_U) return { status: 'expired', message: '登录成功但未返回凭证，请重试' }
+        return { status: 'success', cookies }
+      }
+      default:
+        return { status: 'waiting', message: body.message }
+    }
+  }
+
+  async validateSession(cookies: Record<string, string>): Promise<UserInfo | null> {
+    if (!cookies.MUSIC_U) return null
+    const res = await this.request('nuser/account/get', {}, cookies)
+    const body = res.json<{ code: number; account?: any; profile?: any }>()
+    if (body.code !== 200 || !body.profile) return null
+    return {
+      userId: String(body.account?.id ?? ''),
+      nickname: body.profile.nickname,
+      avatarUrl: body.profile.avatarUrl,
+      vip: (body.account?.vipType ?? 0) > 0,
+      vipLabel: (body.account?.vipType ?? 0) > 0 ? '黑胶VIP' : undefined
+    }
+  }
+}

@@ -1,0 +1,372 @@
+/**
+ * QQ音乐适配器
+ * 协议参考: luren-dc/QQMusicApi
+ * 支持两种扫码方式: 微信扫码(wx, 默认) / QQ扫码(qq)
+ * 凭证: musicid + musickey（cookie 形态 qqmusic_uin / qqmusic_key / qm_keyst）
+ */
+import { randomUUID } from 'node:crypto'
+import QRCode from 'qrcode'
+import { http, HttpTimeoutError } from './http'
+import type { PlatformAdapter, QrSession, QrPollResult, UserInfo } from './types'
+
+const UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+const MUSICU = 'https://u.y.qq.com/cgi-bin/musicu.fcg'
+const WX_APPID = 'wx48db31d50e334801'
+
+function hash33(s: string, h = 0): number {
+  for (let i = 0; i < s.length; i++) {
+    h = (h << 5) + h + s.charCodeAt(i)
+  }
+  return 2147483647 & h
+}
+
+interface Credential {
+  musicid: number
+  musickey: string
+  refresh_key?: string
+  login_type?: number
+  encrypt_uin?: string
+}
+
+function extractCredential(reqData: any): Credential | null {
+  const candidates = [reqData, reqData?.data]
+  for (const c of candidates) {
+    if (c && c.musickey && c.musicid) {
+      return {
+        musicid: Number(c.musicid),
+        musickey: String(c.musickey),
+        refresh_key: c.refresh_key,
+        login_type: c.loginType ?? (String(c.musickey).startsWith('W_X') ? 1 : 2),
+        encrypt_uin: c.encryptUin
+      }
+    }
+  }
+  return null
+}
+
+function credentialToCookies(c: Credential): Record<string, string> {
+  return {
+    uin: String(c.musicid),
+    qqmusic_uin: String(c.musicid),
+    qm_keyst: c.musickey,
+    qqmusic_key: c.musickey,
+    musicid: String(c.musicid),
+    musickey: c.musickey,
+    refresh_key: c.refresh_key ?? '',
+    login_type: String(c.login_type ?? 0),
+    encrypt_uin: c.encrypt_uin ?? ''
+  }
+}
+
+function cookiesToCredential(cookies: Record<string, string>): Credential | null {
+  const musicid = Number(cookies.musicid || cookies.qqmusic_uin || 0)
+  const musickey = cookies.musickey || cookies.qqmusic_key || cookies.qm_keyst || ''
+  if (!musicid || !musickey) return null
+  return {
+    musicid,
+    musickey,
+    refresh_key: cookies.refresh_key,
+    login_type: Number(cookies.login_type || 0),
+    encrypt_uin: cookies.encrypt_uin
+  }
+}
+
+export class QQAdapter implements PlatformAdapter {
+  readonly platform = 'qq' as const
+
+  private async musicu(
+    module: string,
+    method: string,
+    param: Record<string, unknown>,
+    opts: { credential?: Credential | null; extraComm?: Record<string, unknown> } = {}
+  ): Promise<{ code: number; data?: any }> {
+    const cred = opts.credential ?? null
+    const gtk = cred?.musickey ? hash33(cred.musickey, 5381) : 5381
+    const comm: Record<string, unknown> = {
+      ct: 24,
+      cv: 4747474,
+      format: 'json',
+      inCharset: 'utf-8',
+      outCharset: 'utf-8',
+      notice: 0,
+      platform: 'yqq.json',
+      needNewCode: 1,
+      chid: '0',
+      uin: cred?.musicid ?? 0,
+      g_tk: gtk,
+      g_tk_new_20200303: gtk,
+      ...opts.extraComm
+    }
+    const cookies: Record<string, string> = cred
+      ? {
+          uin: String(cred.musicid),
+          qqmusic_uin: String(cred.musicid),
+          qm_keyst: cred.musickey,
+          qqmusic_key: cred.musickey
+        }
+      : {}
+    const res = await http(MUSICU, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Referer: 'https://y.qq.com/',
+        Origin: 'https://y.qq.com',
+        'User-Agent': UA
+      },
+      cookies,
+      body: JSON.stringify({ comm, req: { module, method, param } }),
+      timeoutMs: 15000
+    })
+    const body = res.json<any>()
+    const req = body?.req ?? body?.req_1 ?? {}
+    return { code: req.code ?? body?.code ?? -1, data: req.data }
+  }
+
+  async createQrLogin(mode: string = 'wx'): Promise<QrSession> {
+    if (mode === 'qq') return this.createQQQr()
+    return this.createWxQr()
+  }
+
+  private async createWxQr(): Promise<QrSession> {
+    const params = new URLSearchParams({
+      appid: WX_APPID,
+      redirect_uri: 'https://y.qq.com/portal/wx_redirect.html?login_type=2&surl=https://y.qq.com/',
+      response_type: 'code',
+      scope: 'snsapi_login',
+      state: 'STATE',
+      href: 'https://y.qq.com/mediastyle/music_v17/src/css/popup_wechat.css#wechat_redirect'
+    })
+    const page = await http(`https://open.weixin.qq.com/connect/qrconnect?${params}`, {
+      headers: { 'User-Agent': UA },
+      timeoutMs: 15000
+    })
+    const match = page.text().match(/uuid=(.+?)"/)
+    if (!match) throw new Error('QQ音乐(微信)二维码获取失败: 未找到 uuid')
+    const uuid = match[1]
+    const img = await http(`https://open.weixin.qq.com/connect/qrcode/${uuid}`, {
+      headers: { 'User-Agent': UA, Referer: 'https://open.weixin.qq.com/connect/qrconnect' },
+      timeoutMs: 15000
+    })
+    return {
+      key: uuid,
+      mode: 'wx',
+      qrDataUrl: `data:image/jpeg;base64,${img.body.toString('base64')}`
+    }
+  }
+
+  private async createQQQr(): Promise<QrSession> {
+    const params = new URLSearchParams({
+      appid: '716027609',
+      e: '2',
+      l: 'M',
+      s: '3',
+      d: '72',
+      v: '4',
+      t: String(Math.random()),
+      daid: '383',
+      pt_3rd_aid: '100497308'
+    })
+    const res = await http(`https://ssl.ptlogin2.qq.com/ptqrshow?${params}`, {
+      headers: { 'User-Agent': UA, Referer: 'https://xui.ptlogin2.qq.com/' },
+      timeoutMs: 15000
+    })
+    const qrsig = res.setCookies.qrsig
+    if (!qrsig) throw new Error('QQ音乐(QQ)二维码获取失败: 未返回 qrsig')
+    return {
+      key: qrsig,
+      mode: 'qq',
+      qrDataUrl: `data:image/png;base64,${res.body.toString('base64')}`,
+      extra: { qrsig }
+    }
+  }
+
+  async pollQrLogin(session: QrSession): Promise<QrPollResult> {
+    if (session.mode === 'qq') return this.pollQQQr(session)
+    return this.pollWxQr(session)
+  }
+
+  private async pollWxQr(session: QrSession): Promise<QrPollResult> {
+    let text: string
+    try {
+      const res = await http(
+        `https://lp.open.weixin.qq.com/connect/l/qrconnect?uuid=${session.key}&_=${Date.now()}`,
+        {
+          headers: { 'User-Agent': UA, Referer: 'https://open.weixin.qq.com/' },
+          timeoutMs: 40000
+        }
+      )
+      text = res.text()
+    } catch (err) {
+      if (err instanceof HttpTimeoutError) return { status: 'waiting' }
+      throw err
+    }
+    const match = text.match(/window\.wx_errcode=(\d+);window\.wx_code='([^']*)'/)
+    if (!match) return { status: 'waiting' }
+    const errcode = Number(match[1])
+    switch (errcode) {
+      case 408:
+        return { status: 'waiting' }
+      case 404:
+        return { status: 'scanned', message: '已扫码，请在手机确认' }
+      case 402:
+        return { status: 'expired', message: '二维码已过期' }
+      case 403:
+        return { status: 'refused', message: '已取消登录' }
+      case 405: {
+        const wxCode = match[2]
+        if (!wxCode) return { status: 'expired', message: '未获取到微信授权码' }
+        const req = await this.musicu(
+          'music.login.LoginServer',
+          'Login',
+          { code: wxCode, strAppid: WX_APPID },
+          { extraComm: { tmeLoginType: 1 } }
+        )
+        const cred = extractCredential(req.data)
+        if (req.code !== 0 || !cred) {
+          return { status: 'expired', message: `QQ音乐登录失败(code=${req.code})` }
+        }
+        return { status: 'success', cookies: credentialToCookies(cred) }
+      }
+      default:
+        return { status: 'waiting' }
+    }
+  }
+
+  private async pollQQQr(session: QrSession): Promise<QrPollResult> {
+    const qrsig = session.extra?.qrsig ?? session.key
+    const params = new URLSearchParams({
+      u1: 'https://graph.qq.com/oauth2.0/login_jump',
+      ptqrtoken: String(hash33(qrsig)),
+      ptredirect: '0',
+      h: '1',
+      t: '1',
+      g: '1',
+      from_ui: '1',
+      ptlang: '2052',
+      action: `0-0-${Date.now()}`,
+      js_ver: '20102616',
+      js_type: '1',
+      pt_uistyle: '40',
+      aid: '716027609',
+      daid: '383',
+      pt_3rd_aid: '100497308',
+      has_onekey: '1'
+    })
+    const res = await http(`https://ssl.ptlogin2.qq.com/ptqrlogin?${params}`, {
+      headers: { 'User-Agent': UA, Referer: 'https://xui.ptlogin2.qq.com/' },
+      cookies: { qrsig },
+      timeoutMs: 15000
+    })
+    const cb = res.text().match(/ptuiCB\((.*?)\)/)
+    if (!cb) return { status: 'waiting' }
+    const args = [...cb[1].matchAll(/'((?:\\.|[^'])*)'/g)].map((m) => m[1])
+    const code = args[0]
+    switch (code) {
+      case '66':
+        return { status: 'waiting' }
+      case '67':
+        return { status: 'scanned', message: '已扫码，请在手机确认' }
+      case '65':
+        return { status: 'expired', message: '二维码已过期' }
+      case '68':
+        return { status: 'refused', message: '已取消登录' }
+      case '0': {
+        const url = args[2] ?? ''
+        const sigx = url.match(/[?&]ptsigx=(.+?)&s_url/)?.[1]
+        const uin = url.match(/[?&]uin=(.+?)&service/)?.[1]
+        if (!sigx || !uin) return { status: 'expired', message: '登录凭证解析失败' }
+        const cred = await this.authorizeQQQr(uin, sigx)
+        if (!cred) return { status: 'expired', message: 'QQ音乐授权失败，请重试' }
+        return { status: 'success', cookies: credentialToCookies(cred) }
+      }
+      default:
+        return { status: 'waiting' }
+    }
+  }
+
+  private async authorizeQQQr(uin: string, sigx: string): Promise<Credential | null> {
+    const checkParams = new URLSearchParams({
+      uin,
+      pttype: '1',
+      service: 'ptqrlogin',
+      nodirect: '0',
+      ptsigx: sigx,
+      s_url: 'https://graph.qq.com/oauth2.0/login_jump',
+      ptlang: '2052',
+      ptredirect: '100',
+      aid: '716027609',
+      daid: '383',
+      j_later: '0',
+      low_login_hour: '0',
+      regmaster: '0',
+      pt_login_type: '3',
+      pt_aid: '0',
+      pt_aaid: '16',
+      pt_light: '0',
+      pt_3rd_aid: '100497308'
+    })
+    const check = await http(`https://ssl.ptlogin2.graph.qq.com/check_sig?${checkParams}`, {
+      headers: { 'User-Agent': UA, Referer: 'https://xui.ptlogin2.qq.com/' },
+      redirect: 'manual',
+      timeoutMs: 15000
+    })
+    const pskey = check.setCookies.p_skey
+    if (!pskey) return null
+
+    const form = new URLSearchParams({
+      response_type: 'code',
+      client_id: '100497308',
+      redirect_uri: 'https://y.qq.com/portal/wx_redirect.html?login_type=1&surl=https://y.qq.com/',
+      scope: 'get_user_info,get_app_friends',
+      state: 'state',
+      switch: '',
+      from_ptlogin: '1',
+      src: '1',
+      update_auth: '1',
+      openapi: '1010_1030',
+      g_tk: String(hash33(pskey, 5381)),
+      auth_time: String(Date.now()),
+      ui: randomUUID()
+    })
+    const authorize = await http('https://graph.qq.com/oauth2.0/authorize', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'User-Agent': UA,
+        Referer: 'https://xui.ptlogin2.qq.com/'
+      },
+      cookies: check.setCookies,
+      body: form.toString(),
+      redirect: 'manual',
+      timeoutMs: 15000
+    })
+    const location = authorize.headers.get('location') ?? ''
+    const codeMatch = location.match(/code=([^&]+)/)
+    if (!codeMatch) return null
+
+    const req = await this.musicu(
+      'QQConnectLogin.LoginServer',
+      'QQLogin',
+      { code: codeMatch[1] },
+      { extraComm: { tmeLoginType: 2 } }
+    )
+    if (req.code !== 0) return null
+    return extractCredential(req.data)
+  }
+
+  async validateSession(cookies: Record<string, string>): Promise<UserInfo | null> {
+    const cred = cookiesToCredential(cookies)
+    if (!cred) return null
+    const req = await this.musicu('VipLogin.VipLoginInter', 'vip_login_base', {}, { credential: cred })
+    if (req.code !== 0) return null
+    const d = req.data ?? {}
+    const vip = (d.svip ?? 0) > 0 || (d.star ?? 0) > 0 || (d.ystar ?? 0) > 0
+    return {
+      userId: String(cred.musicid),
+      nickname: d.userinfo?.nickname || d.nickname || undefined,
+      vip,
+      vipLabel: vip ? ((d.svip ?? 0) > 0 ? '超级会员' : '绿钻') : undefined
+    }
+  }
+}
