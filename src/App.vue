@@ -145,7 +145,7 @@ const navItems: { id: View; label: string; icon: string }[] = [
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  box-shadow: 0 4px 14px rgba(91, 140, 255, 0.35);
+  box-shadow: 0 4px 14px rgba(91, 140, 255, 0.28);
 }
 .logo-text {
   display: flex;
@@ -254,7 +254,7 @@ nav {
   pointer-events: none;
 }
 .toast {
-  background: var(--surface-2);
+  background: var(--surface);
   border: 1px solid var(--border);
   border-left: 3px solid var(--accent);
   color: var(--text);

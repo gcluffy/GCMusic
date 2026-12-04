@@ -39,7 +39,7 @@ export function defaultSettings(): Settings {
     ],
     closeAction: 'exit',
     proxy: { enabled: false, url: '', username: '', password: '' },
-    lyric: { fontSize: 16, color: '#e6e8ee', fontFamily: '' }
+    lyric: { fontSize: 16, color: '#232833', fontFamily: '' }
   }
 }
 
@@ -68,7 +68,15 @@ export const settingsStore = {
               : base.hotkeys,
           closeAction: saved.closeAction === 'tray' ? 'tray' : 'exit',
           proxy: { ...base.proxy, ...(saved.proxy ?? {}) },
-          lyric: { ...base.lyric, ...(saved.lyric ?? {}) }
+          lyric: {
+            ...base.lyric,
+            ...(saved.lyric ?? {}),
+            // 深色主题遗留的浅色歌词默认值，迁移为浅色主题下的深色
+            color:
+              saved.lyric?.color === '#e6e8ee' || saved.lyric?.color === '#e8ebf4'
+                ? '#232833'
+                : (saved.lyric?.color ?? base.lyric.color)
+          }
         }
         return cache
       } catch {

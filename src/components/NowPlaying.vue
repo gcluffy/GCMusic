@@ -6,7 +6,7 @@ import Icon from './Icon.vue'
 import { usePlayerStore } from '../stores/player'
 import { useSettingsStore } from '../stores/settings'
 import { useFavoritesStore } from '../stores/favorites'
-import { PLATFORM_NAMES, PLATFORM_COLORS, QUALITY_LABELS, type LyricLine, type Quality } from '../types'
+import { PLATFORM_NAMES, PLATFORM_COLORS, QUALITY_LABELS, type LyricLine } from '../types'
 
 const player = usePlayerStore()
 const settings = useSettingsStore()
@@ -78,7 +78,7 @@ const lyricStyle = computed(() => {
   const l = settings.settings?.lyric
   return { fontSize: `${l?.fontSize ?? 16}px`, fontFamily: l?.fontFamily || undefined }
 })
-const activeColor = computed(() => settings.settings?.lyric.color ?? '#e8ebf4')
+const activeColor = computed(() => settings.settings?.lyric.color ?? '#232833')
 
 /* ---------- 曲目信息 ---------- */
 const cover = computed(() => {
@@ -106,9 +106,6 @@ function onSeek(e: Event) {
 }
 function onVolume(e: Event) {
   player.setVolume(Number((e.target as HTMLInputElement).value))
-}
-function onQuality(e: Event) {
-  void player.setQuality((e.target as HTMLSelectElement).value as Quality)
 }
 function seekTo(line: LyricLine) {
   player.seek(line.time)
@@ -230,11 +227,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         </div>
         <div class="ctrl-row">
           <div class="ctrl-left">
-            <select class="styled quality" :value="player.quality" title="音质" @change="onQuality">
-              <option value="lossless">无损 FLAC</option>
-              <option value="exhigh">高品 320k</option>
-              <option value="standard">标准 128k</option>
-            </select>
+            <span v-if="player.currentResult" class="p-badge quality-badge">
+              {{ QUALITY_LABELS[player.currentResult.quality] }}
+            </span>
           </div>
           <div class="ctrl-center">
             <button class="icon-btn big" title="上一首" @click="player.prev()"><Icon name="prev" :size="22" /></button>
@@ -291,13 +286,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   width: 100%;
   height: 100%;
   object-fit: cover;
-  filter: blur(70px) brightness(0.32) saturate(1.3);
+  filter: blur(70px) brightness(1.06) saturate(1.15);
   transform: scale(1.3);
 }
 .np-bg-mask {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(11, 13, 18, 0.55), rgba(11, 13, 18, 0.82));
+  background: linear-gradient(180deg, rgba(246, 247, 249, 0.72), rgba(246, 247, 249, 0.9));
 }
 
 .np-head {
@@ -336,7 +331,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 }
 .big-cover-wrap {
   border-radius: 18px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+  box-shadow: 0 24px 64px rgba(31, 41, 55, 0.22);
   transition: transform 0.4s ease;
   cursor: pointer;
 }
@@ -415,7 +410,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   transition: color 0.2s, background 0.15s;
 }
 .line:hover {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(31, 41, 55, 0.05);
   color: var(--text-dim);
 }
 .line.active {
@@ -494,16 +489,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   border-width: 2px;
   border-color: rgba(255, 255, 255, 0.35);
   border-top-color: #fff;
-}
-.quality {
-  background-color: var(--surface-2);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-s);
-  padding: 6px 28px 6px 10px;
-  font-size: 12px;
-  font-family: inherit;
-  outline: none;
 }
 .volume {
   display: flex;

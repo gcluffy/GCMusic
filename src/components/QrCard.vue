@@ -272,6 +272,7 @@ onBeforeUnmount(stop)
   border-radius: 10px;
   overflow: hidden;
   background: #fff;
+  border: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -301,7 +302,7 @@ onBeforeUnmount(stop)
 .qr-overlay {
   position: absolute;
   inset: 0;
-  background: rgba(15, 17, 21, 0.82);
+  background: rgba(255, 255, 255, 0.92);
   display: flex;
   flex-direction: column;
   align-items: center;

@@ -156,8 +156,8 @@ onMounted(() => void loadCharts(platform.value))
   gap: 8px;
   font-size: 12px;
   color: var(--yellow);
-  background: rgba(245, 197, 66, 0.08);
-  border: 1px solid rgba(245, 197, 66, 0.25);
+  background: color-mix(in srgb, var(--yellow) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--yellow) 25%, transparent);
   border-radius: 6px;
   padding: 5px 12px;
   margin-bottom: 14px;

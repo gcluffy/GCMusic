@@ -28,7 +28,7 @@ if (!gotLock) {
       minHeight: 600,
       show: false,
       autoHideMenuBar: true,
-      backgroundColor: '#0b0d12',
+      backgroundColor: '#f6f7f9',
       title: 'GCMusic',
       webPreferences: {
         preload: join(__dirname, '../preload/index.js'),

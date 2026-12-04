@@ -1,27 +1,27 @@
 /* ============================================================
-   GCMusic 设计系统 v2
-   深色主题：三层表面 + 单一品牌蓝；平台色只做点缀（软徽章）
+   GCMusic 设计系统 v3 · ins 简约清新浅色主题
+   奶白底 + 白色卡面 + 单一品牌蓝；平台色只做软徽章点缀
    ============================================================ */
 :root {
-  --bg: #0b0d12;
-  --surface: #141821;
-  --surface-2: #1b2130;
-  --surface-3: #242c3f;
-  --border: #262d3d;
-  --border-soft: #1d2331;
-  --text: #e8ebf4;
-  --text-dim: #9aa3b5;
-  --text-faint: #6a7390;
-  --accent: #5b8cff;
-  --accent-strong: #7aa2ff;
-  --accent-soft: rgba(91, 140, 255, 0.14);
-  --green: #3ecf8e;
-  --red: #ff6b6b;
-  --yellow: #f5c542;
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --surface-2: #f2f4f7;
+  --surface-3: #e8ebf1;
+  --border: #e6e9ef;
+  --border-soft: #eef0f4;
+  --text: #232833;
+  --text-dim: #6b7280;
+  --text-faint: #9aa1ae;
+  --accent: #4a7dff;
+  --accent-strong: #3b6cf0;
+  --accent-soft: rgba(74, 125, 255, 0.1);
+  --green: #16a34a;
+  --red: #f43f5e;
+  --yellow: #d97706;
   --radius-s: 8px;
   --radius-m: 12px;
   --radius-l: 16px;
-  --shadow-pop: 0 16px 48px rgba(0, 0, 0, 0.55);
+  --shadow-pop: 0 16px 48px rgba(31, 41, 55, 0.14);
   /* 旧变量别名，避免遗漏引用 */
   --bg-card: var(--surface);
   --bg-hover: var(--surface-2);
@@ -48,13 +48,13 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--surface-3);
+  background: #d8dce6;
   border-radius: 5px;
   border: 2px solid transparent;
   background-clip: content-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #33405c;
+  background: #c3c9d6;
   background-clip: content-box;
   border: 2px solid transparent;
 }
@@ -190,7 +190,8 @@ select.styled option {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: var(--text-dim);
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(31, 41, 55, 0.25);
   transition: transform 0.18s, background 0.18s;
 }
 .switch:checked {
@@ -221,7 +222,7 @@ input[type='range']::-webkit-slider-thumb {
   border-radius: 50%;
   background: #fff;
   border: none;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 1px 4px rgba(31, 41, 55, 0.3);
   transition: transform 0.12s;
 }
 input[type='range']:hover::-webkit-slider-thumb {
@@ -247,7 +248,7 @@ input[type='range']:disabled {
   font-size: 10px;
   font-weight: 700;
   color: var(--yellow);
-  background: rgba(245, 197, 66, 0.12);
+  background: rgba(217, 119, 6, 0.1);
   border-radius: 4px;
   padding: 1px 5px;
   line-height: 14px;
@@ -317,7 +318,7 @@ input[type='range']:disabled {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(5, 7, 12, 0.6);
+  background: rgba(31, 41, 55, 0.32);
   backdrop-filter: blur(6px);
   z-index: 40;
   display: flex;

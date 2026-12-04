@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import Icon from './Icon.vue'
 import { usePlayerStore } from '../stores/player'
 import { useFavoritesStore } from '../stores/favorites'
-import { PLATFORM_NAMES, PLATFORM_COLORS, QUALITY_LABELS, type Quality } from '../types'
+import { PLATFORM_NAMES, PLATFORM_COLORS, QUALITY_LABELS } from '../types'
 
 const player = usePlayerStore()
 const favorites = useFavoritesStore()
@@ -31,9 +31,6 @@ function onSeek(e: Event) {
 }
 function onVolume(e: Event) {
   player.setVolume(Number((e.target as HTMLInputElement).value))
-}
-function onQuality(e: Event) {
-  void player.setQuality((e.target as HTMLSelectElement).value as Quality)
 }
 
 let lastVolume = 0.1
@@ -137,11 +134,6 @@ function toggleQueue() {
       <button class="icon-btn" :class="{ active: player.lyricsOpen }" title="播放界面 / 歌词" @click="toggleLyrics">
         <Icon name="lyric" :size="17" />
       </button>
-      <select class="styled quality" :value="player.quality" title="音质" @change="onQuality">
-        <option value="lossless">无损 FLAC</option>
-        <option value="exhigh">高品 320k</option>
-        <option value="standard">标准 128k</option>
-      </select>
       <div class="volume">
         <button class="icon-btn" :title="player.volume > 0 ? '静音' : '取消静音'" @click="toggleMute">
           <Icon :name="player.volume > 0 ? 'volume' : 'volume-mute'" :size="17" />
@@ -200,7 +192,7 @@ function toggleQueue() {
   border-radius: 10px;
   object-fit: cover;
   background: var(--surface-2);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 4px 14px rgba(31, 41, 55, 0.16);
 }
 .cover.placeholder {
   display: flex;
@@ -320,16 +312,6 @@ function toggleQueue() {
   gap: 8px;
   justify-content: flex-end;
   min-width: 0;
-}
-.quality {
-  background-color: var(--surface-2);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-s);
-  padding: 6px 28px 6px 10px;
-  font-size: 12px;
-  font-family: inherit;
-  outline: none;
 }
 .volume {
   display: flex;
