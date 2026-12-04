@@ -1,4 +1,5 @@
-/** 轻量 HTTP 封装：统一超时、cookie 注入与 set-cookie 收集。仅依赖 Node 内置 fetch。 */
+/** 轻量 HTTP 封装：统一超时、cookie 注入与 set-cookie 收集。出口走 core/net（支持代理）。 */
+import { pfetch } from '../core/net'
 
 export interface HttpRequestOptions {
   method?: 'GET' | 'POST'
@@ -47,26 +48,22 @@ export class HttpTimeoutError extends Error {
 }
 
 export async function http(url: string, opts: HttpRequestOptions = {}): Promise<HttpResponse> {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 15000)
   const headers: Record<string, string> = { ...opts.headers }
   if (opts.cookies && Object.keys(opts.cookies).length > 0) {
     headers['Cookie'] = cookieHeader(opts.cookies)
   }
   let res: Response
   try {
-    res = await fetch(url, {
+    res = await pfetch(url, {
       method: opts.method ?? 'GET',
       headers,
       body: opts.body,
       redirect: opts.redirect ?? 'follow',
-      signal: controller.signal
+      timeoutMs: opts.timeoutMs ?? 15000
     })
   } catch (err: any) {
     if (err?.name === 'AbortError') throw new HttpTimeoutError(url)
     throw err
-  } finally {
-    clearTimeout(timer)
   }
   const body = Buffer.from(await res.arrayBuffer())
   const setCookieList =

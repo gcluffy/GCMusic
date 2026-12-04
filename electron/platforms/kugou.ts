@@ -7,7 +7,7 @@ import { createHash, randomUUID, publicEncrypt, constants, createCipheriv, creat
 import QRCode from 'qrcode'
 import { http } from './http'
 import { deviceStore } from '../core/device-store'
-import type { PlatformAdapter, QrSession, QrPollResult, UserInfo, Track, PlayUrl, Quality } from './types'
+import type { PlatformAdapter, QrSession, QrPollResult, UserInfo, Track, PlayUrl, Quality, ChartInfo } from './types'
 
 const WEB_SALT = 'NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt'
 const ANDROID_SALT = 'OIlwieks28dk2k092lksi2UIkp'
@@ -98,6 +98,7 @@ export class KugouAdapter implements PlatformAdapter {
   readonly platform = 'kugou' as const
   private deviceMid = guidToMid(randomUUID())
   private dfidPromise: Promise<string> | null = null
+  private rankCache: any[] | null = null
 
   /**
    * 获取 dfid（取播放地址必需）：
@@ -271,7 +272,11 @@ export class KugouAdapter implements PlatformAdapter {
     })
     const body = res.json<any>()
     if (body?.status !== 1) return []
-    return (body.data?.lists ?? []).map((s: any) => ({
+    return (body.data?.lists ?? []).map((s: any) => this.mapSong(s))
+  }
+
+  private mapSong(s: any): Track {
+    return {
       uid: `kugou:${String(s.FileHash).toLowerCase()}`,
       platform: 'kugou' as const,
       platformSongId: String(s.FileHash).toLowerCase(),
@@ -285,7 +290,113 @@ export class KugouAdapter implements PlatformAdapter {
         albumAudioId: String(s.MixSongID ?? s.Audioid ?? 0),
         albumId: String(s.AlbumID ?? 0)
       }
-    }))
+    }
+  }
+
+  async charts(cookies: Record<string, string>): Promise<ChartInfo[]> {
+    const mid = cookies.mid || cookies.KUGOU_API_MID || this.deviceMid
+    const params: Record<string, string | number> = {
+      ...defaultParams(mid, cookies),
+      plat: 2, withsong: 1, parentid: 0
+    }
+    params.signature = signAndroid(params)
+    const res = await http(`https://gateway.kugou.com/ocean/v6/rank/list?${toQuery(params)}`, {
+      headers: deviceHeaders(mid, params.clienttime),
+      cookies,
+      timeoutMs: 15000
+    })
+    const body = res.json<any>()
+    const list = body?.data?.info ?? body?.data?.list ?? body?.data?.lists ?? []
+    this.rankCache = list
+    return list.slice(0, 8).map((r: any) => ({ id: String(r.rankid), name: String(r.rankname) }))
+  }
+
+  async chartSongs(chartId: string, cookies: Record<string, string>): Promise<Track[]> {
+    const mid = cookies.mid || cookies.KUGOU_API_MID || this.deviceMid
+    if (!this.rankCache) await this.charts(cookies).catch(() => [])
+    const rank = (this.rankCache ?? []).find((r: any) => String(r.rankid) === chartId)
+    const dataMap = {
+      show_portrait_mv: 1, show_type_total: 1, filter_original_remarks: 1, area_code: 1,
+      pagesize: 50, rank_cid: Number(rank?.rank_cid ?? 0), type: 1, page: 1, rank_id: Number(chartId)
+    }
+    const bodyStr = JSON.stringify(dataMap)
+    const params: Record<string, string | number> = { ...defaultParams(mid, cookies) }
+    params.signature = signAndroid(params, bodyStr)
+    const res = await http(`https://gateway.kugou.com/openapi/kmr/v2/rank/audio?${toQuery(params)}`, {
+      method: 'POST',
+      headers: { ...deviceHeaders(mid, params.clienttime), 'Content-Type': 'application/json', 'kg-tid': '369' },
+      cookies,
+      body: bodyStr,
+      timeoutMs: 15000
+    })
+    const body = res.json<any>()
+    const list = body?.data?.songlist ?? body?.data?.lists ?? []
+    return list.slice(0, 50).map((s: any) => this.mapRankSong(s))
+  }
+
+  /** 榜单接口（rank/audio）的歌曲结构与搜索不同，单独映射 */
+  private mapRankSong(s: any): Track {
+    const hash = String(s.audio_info?.hash_128 ?? s.deprecated?.hash ?? '').toLowerCase()
+    const artists = Array.isArray(s.authors) && s.authors.length
+      ? s.authors.map((a: any) => a.author_name).filter(Boolean)
+      : String(s.author_name ?? '').split(',').map((x: string) => x.trim()).filter(Boolean)
+    return {
+      uid: `kugou:${hash}`,
+      platform: 'kugou' as const,
+      platformSongId: hash,
+      name: s.songname ?? '',
+      artists,
+      album: s.album_info?.album_name ?? '',
+      durationMs: Number(s.audio_info?.duration_128 ?? s.deprecated?.duration ?? 0),
+      cover: s.album_info?.sizable_cover
+        ? String(s.album_info.sizable_cover).replace('{size}', '400')
+        : undefined,
+      vipOnly: Number(s.deprecated?.pay_type ?? 0) >= 3,
+      extra: {
+        albumAudioId: String(s.album_audio_id ?? 0),
+        albumId: String(s.album_id ?? 0)
+      }
+    }
+  }
+
+  async lyric(track: Track, cookies: Record<string, string>): Promise<string | null> {
+    const mid = cookies.mid || cookies.KUGOU_API_MID || this.deviceMid
+    const searchParams: Record<string, string | number> = {
+      album_audio_id: Number(track.extra?.albumAudioId ?? 0),
+      appid: APPID,
+      clientver: CLIENTVER,
+      duration: track.durationMs,
+      hash: track.platformSongId,
+      keyword: `${track.name} ${track.artists[0] ?? ''}`.trim(),
+      lrctxt: 1,
+      man: 'no'
+    }
+    // 实测歌词搜索也要求 android 签名，缺失时服务端返回空体（x-kg-errcode 20010）
+    searchParams.signature = signAndroid(searchParams)
+    const sres = await http(`https://lyrics.kugou.com/v1/search?${toQuery(searchParams)}`, {
+      headers: { 'User-Agent': UA },
+      timeoutMs: 15000
+    })
+    const cand = sres.json<any>()?.candidates?.[0]
+    if (!cand?.id || !cand?.accesskey) return null
+    const params: Record<string, string | number> = {
+      ...defaultParams(mid, cookies),
+      ver: 1, client: 'android', id: String(cand.id), accesskey: String(cand.accesskey),
+      fmt: 'lrc', charset: 'utf8'
+    }
+    params.signature = signAndroid(params)
+    const res = await http(`https://lyrics.kugou.com/download?${toQuery(params)}`, {
+      headers: deviceHeaders(mid, params.clienttime),
+      cookies,
+      timeoutMs: 15000
+    })
+    const content = res.json<any>()?.content
+    if (!content) return null
+    try {
+      return Buffer.from(String(content), 'base64').toString('utf8')
+    } catch {
+      return null
+    }
   }
 
   async getPlayUrl(track: Track, quality: Quality, cookies: Record<string, string>): Promise<PlayUrl | null> {

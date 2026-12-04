@@ -30,6 +30,7 @@ export const usePlayerStore = defineStore('player', {
     volume: 0.8,
     quality: 'lossless' as Quality,
     queueOpen: false,
+    lyricsOpen: false,
     toasts: [] as Toast[]
   }),
   getters: {

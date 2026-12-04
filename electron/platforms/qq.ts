@@ -7,7 +7,7 @@
 import { randomUUID } from 'node:crypto'
 import QRCode from 'qrcode'
 import { http, HttpTimeoutError } from './http'
-import type { PlatformAdapter, QrSession, QrPollResult, UserInfo, Track, PlayUrl, Quality } from './types'
+import type { PlatformAdapter, QrSession, QrPollResult, UserInfo, Track, PlayUrl, Quality, ChartInfo } from './types'
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
@@ -484,7 +484,10 @@ export class QQAdapter implements PlatformAdapter {
     if (req.code !== 0) return []
     const container = req.data?.body?.item_song
     const list = container?.list ?? container?.items ?? (Array.isArray(container) ? container : [])
-    return list.map((s: any) => {
+    return list.map((s: any) => this.mapSong(s))
+  }
+
+  private mapSong(s: any): Track {
       const albumMid = s.album?.mid ?? ''
       return {
         uid: `qq:${s.mid}`,
@@ -498,7 +501,70 @@ export class QQAdapter implements PlatformAdapter {
         vipOnly: (s.pay?.pay_play ?? 0) === 1,
         extra: { mediaMid: s.file?.media_mid ?? '' }
       }
-    })
+  }
+
+  async charts(): Promise<ChartInfo[]> {
+    const req = await this.musicu('music.musicToplist.Toplist', 'GetAll', {}, {})
+    const d = req.data ?? {}
+    const groups = d.group ?? d.groupList ?? []
+    const out: ChartInfo[] = []
+    for (const g of groups) {
+      const subs = g.toplist ?? g.subgroup ?? []
+      for (const sub of subs) {
+        const id = sub?.topId ?? sub?.id
+        const name = sub?.title ?? sub?.name
+        if (id != null && name) out.push({ id: String(id), name: String(name) })
+      }
+    }
+    if (out.length) return out.slice(0, 8)
+    return [
+      { id: '26', name: '热歌榜' },
+      { id: '27', name: '新歌榜' },
+      { id: '62', name: '飙升榜' },
+      { id: '4', name: '流行指数榜' }
+    ]
+  }
+
+  async chartSongs(chartId: string): Promise<Track[]> {
+    const req = await this.musicu(
+      'music.musicToplist.Toplist',
+      'GetDetail',
+      { topId: Number(chartId), offset: 0, num: 50, withTags: false },
+      {}
+    )
+    if (req.code !== 0) return []
+    const d = req.data ?? {}
+    const list = d.songInfoList ?? d.songList ?? d.songs ?? []
+    return list.slice(0, 50).map((s: any) => this.mapSong(s))
+  }
+
+  async lyric(track: Track): Promise<string | null> {
+    const req = await this.musicu(
+      'music.musichallSong.PlayLyricInfo',
+      'GetPlayLyricInfo',
+      {
+        songMid: track.platformSongId,
+        crypt: 0,
+        qrc: 0,
+        qrc_t: 0,
+        trans: 0,
+        trans_t: 0,
+        roma: 0,
+        roma_t: 0,
+        lrc_t: 0,
+        type: 0,
+        needSingingAnnotations: false
+      },
+      {}
+    )
+    if (req.code !== 0) return null
+    const lyric = req.data?.lyric
+    if (!lyric) return null
+    try {
+      return Buffer.from(String(lyric), 'base64').toString('utf8')
+    } catch {
+      return null
+    }
   }
 
   async getPlayUrl(track: Track, quality: Quality, cookies: Record<string, string>): Promise<PlayUrl | null> {

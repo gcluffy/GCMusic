@@ -3,8 +3,9 @@
  * - 主进程注入各平台防盗链请求头，流式转发，支持 Range 拖动
  * - URL 过期/403 时自动重新取址并续播
  */
-import { protocol, net } from 'electron'
+import { protocol } from 'electron'
 import { randomUUID } from 'node:crypto'
+import { pfetch } from './net'
 import type { Platform, PlayUrl, Quality, Track } from '../platforms/types'
 
 interface CacheEntry {
@@ -56,7 +57,7 @@ export async function resolveAndCache(
 async function fetchUpstream(entry: CacheEntry, range: string | null): Promise<Response> {
   const headers: Record<string, string> = { ...entry.playUrl.headers }
   if (range) headers['Range'] = range
-  return net.fetch(entry.playUrl.url, { headers, redirect: 'follow' })
+  return pfetch(entry.playUrl.url, { headers, redirect: 'follow', timeoutMs: 30000 })
 }
 
 export function registerAudioProtocol(): void {

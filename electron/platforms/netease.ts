@@ -6,7 +6,7 @@
 import { createCipheriv, createPublicKey, randomBytes } from 'node:crypto'
 import QRCode from 'qrcode'
 import { http, cookieHeader } from './http'
-import type { PlatformAdapter, QrSession, QrPollResult, UserInfo, Track, PlayUrl, Quality } from './types'
+import type { PlatformAdapter, QrSession, QrPollResult, UserInfo, Track, PlayUrl, Quality, ChartInfo } from './types'
 
 const IV = '0102030405060708'
 const PRESET_KEY = '0CoJUm6Qyw8W8jud'
@@ -69,7 +69,9 @@ export class NeteaseAdapter implements PlatformAdapter {
 
   private async request(path: string, data: unknown, cookies: Record<string, string> = {}) {
     const enc = weapi(data)
-    const res = await http(`${DOMAIN}/weapi/${path}`, {
+    // weapi 统一走 /weapi/ 前缀；参考实现会把 '/api/xxx' 改写为 '/weapi/xxx'
+    const url = `${DOMAIN}/weapi/${path.replace(/^\/api\//, '')}`
+    const res = await http(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
@@ -135,7 +137,11 @@ export class NeteaseAdapter implements PlatformAdapter {
     )
     const body = res.json<any>()
     const songs = body?.result?.songs ?? []
-    return songs.map((s: any) => ({
+    return songs.map((s: any) => this.mapSong(s))
+  }
+
+  private mapSong(s: any): Track {
+    return {
       uid: `netease:${s.id}`,
       platform: 'netease' as const,
       platformSongId: String(s.id),
@@ -146,7 +152,28 @@ export class NeteaseAdapter implements PlatformAdapter {
       cover: s.al?.picUrl,
       vipOnly: s.fee === 1 || s.fee === 4,
       extra: {}
-    }))
+    }
+  }
+
+  async charts(cookies: Record<string, string>): Promise<ChartInfo[]> {
+    const res = await this.request('/api/toplist/detail', {}, cookies)
+    const list = res.json<any>()?.list ?? []
+    return list.slice(0, 8).map((t: any) => ({ id: String(t.id), name: String(t.name) }))
+  }
+
+  async chartSongs(chartId: string, cookies: Record<string, string>): Promise<Track[]> {
+    const res = await this.request('/api/v6/playlist/detail', { id: Number(chartId), n: 50, s: 8 }, cookies)
+    const tracks = res.json<any>()?.playlist?.tracks ?? []
+    return tracks.slice(0, 50).map((s: any) => this.mapSong(s))
+  }
+
+  async lyric(track: Track, cookies: Record<string, string>): Promise<string | null> {
+    const res = await this.request(
+      '/api/song/lyric',
+      { id: Number(track.platformSongId), tv: -1, lv: -1, rv: -1, kv: -1, _nmclfl: 1 },
+      cookies
+    )
+    return res.json<any>()?.lrc?.lyric ?? null
   }
 
   async getPlayUrl(track: Track, quality: Quality, cookies: Record<string, string>): Promise<PlayUrl | null> {

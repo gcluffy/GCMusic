@@ -80,6 +80,38 @@ export interface SessionSnapshot {
 
 export type SessionMap = Record<Platform, SessionSnapshot>
 
+export type HotkeyAction = 'play-pause' | 'prev' | 'next' | 'minimize-toggle'
+
+export const HOTKEY_LABELS: Record<HotkeyAction, string> = {
+  'play-pause': '播放 / 暂停',
+  prev: '上一首',
+  next: '下一首',
+  'minimize-toggle': '最小化 / 恢复窗口'
+}
+
+export interface HotkeyBinding {
+  action: HotkeyAction
+  accelerator: string
+  double: boolean
+}
+
+export interface Settings {
+  hotkeys: HotkeyBinding[]
+  closeAction: 'exit' | 'tray'
+  proxy: { enabled: boolean; url: string; username: string; password: string }
+  lyric: { fontSize: number; color: string; fontFamily: string }
+}
+
+export interface ChartInfo {
+  id: string
+  name: string
+}
+
+export interface LyricLine {
+  time: number
+  text: string
+}
+
 export interface GcMusicApi {
   listSessions(): Promise<SessionMap>
   validateAll(): Promise<SessionMap>
@@ -88,6 +120,15 @@ export interface GcMusicApi {
   logout(platform: Platform): Promise<SessionMap>
   searchAggregate(keyword: string, page?: number): Promise<SearchResult>
   resolvePlay(track: Track, quality: Quality): Promise<ResolveResult | null>
+  settingsGet(): Promise<Settings>
+  settingsSet(settings: Settings): Promise<Settings>
+  favoritesList(): Promise<SongGroup[]>
+  favoritesAdd(group: SongGroup): Promise<SongGroup[]>
+  favoritesRemove(key: string): Promise<SongGroup[]>
+  chartsList(platform: Platform): Promise<ChartInfo[]>
+  chartsSongs(platform: Platform, chartId: string): Promise<SongGroup[]>
+  lyricGet(track: Track): Promise<string | null>
+  onHotkey(cb: (action: string) => void): () => void
 }
 
 declare global {

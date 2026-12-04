@@ -44,6 +44,17 @@ export interface PlatformAdapter {
   refreshSession?(cookies: Record<string, string>): Promise<Record<string, string> | null>
   search(keyword: string, page: number, cookies: Record<string, string>): Promise<Track[]>
   getPlayUrl(track: Track, quality: Quality, cookies: Record<string, string>): Promise<PlayUrl | null>
+  /** 可选：排行榜列表 */
+  charts?(cookies: Record<string, string>): Promise<ChartInfo[]>
+  /** 可选：榜单歌曲（Top50） */
+  chartSongs?(chartId: string, cookies: Record<string, string>): Promise<Track[]>
+  /** 可选：LRC 歌词文本 */
+  lyric?(track: Track, cookies: Record<string, string>): Promise<string | null>
+}
+
+export interface ChartInfo {
+  id: string
+  name: string
 }
 
 export type Quality = 'standard' | 'exhigh' | 'lossless'

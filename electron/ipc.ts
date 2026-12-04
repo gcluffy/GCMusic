@@ -1,13 +1,17 @@
-import { ipcMain } from 'electron'
+import { ipcMain, type BrowserWindow } from 'electron'
 import { PLATFORMS, type Platform, type PlatformAdapter, type QrSession, type UserInfo } from './platforms/types'
 import { NeteaseAdapter } from './platforms/netease'
 import { QQAdapter } from './platforms/qq'
 import { KugouAdapter } from './platforms/kugou'
 import { sessionStore } from './core/session-store'
+import { settingsStore, type Settings } from './core/settings-store'
+import { favoritesStore } from './core/favorites-store'
+import { refreshProxy } from './core/net'
+import { rebindHotkeys, setHotkeyHandler } from './core/hotkeys'
 import { mergeTracks } from './core/source-resolver'
 import { resolveAndCache, setUrlResolver } from './core/audio-proxy'
 import { rateLimited } from './core/rate-limiter'
-import type { PlayUrl, Quality, Track } from './platforms/types'
+import type { PlayUrl, Quality, SongGroup, Track } from './platforms/types'
 
 const adapters: Record<Platform, PlatformAdapter> = {
   netease: new NeteaseAdapter(),
@@ -91,8 +95,11 @@ async function resolvePlayUrl(
   return url
 }
 
-export function registerIpc(): void {
+export function registerIpc(win: BrowserWindow): void {
   setUrlResolver((track, quality, cookies) => resolvePlayUrl(track, quality, cookies))
+  setHotkeyHandler((action) => {
+    if (!win.isDestroyed()) win.webContents.send('hotkey:action', action)
+  })
 
   ipcMain.handle('session:list', () => snapshot())
 
@@ -147,6 +154,48 @@ export function registerIpc(): void {
     const cookies = sessionStore.get(track.platform)?.cookies ?? {}
     try {
       return await resolveAndCache(track, quality, cookies)
+    } catch {
+      return null
+    }
+  })
+
+  ipcMain.handle('settings:get', () => settingsStore.get())
+
+  ipcMain.handle('settings:set', (_e, next: Settings) => {
+    settingsStore.save(next)
+    refreshProxy()
+    rebindHotkeys(win)
+    return settingsStore.get()
+  })
+
+  ipcMain.handle('favorites:list', () => favoritesStore.list())
+  ipcMain.handle('favorites:add', (_e, group: SongGroup) => favoritesStore.add(group))
+  ipcMain.handle('favorites:remove', (_e, key: string) => favoritesStore.remove(key))
+
+  ipcMain.handle('charts:list', async (_e, platform: Platform) => {
+    const cookies = sessionStore.get(platform)?.cookies ?? {}
+    try {
+      return (await adapters[platform].charts?.(cookies)) ?? []
+    } catch {
+      return []
+    }
+  })
+
+  ipcMain.handle('charts:songs', async (_e, platform: Platform, chartId: string) => {
+    const cookies = sessionStore.get(platform)?.cookies ?? {}
+    const tracks = await rateLimited(
+      platform,
+      async () => (await adapters[platform].chartSongs?.(chartId, cookies)) ?? []
+    )
+    // 与搜索一致的分组 key，收藏可与搜索结果互通；单平台内保持榜单顺序
+    const loggedIn = new Set<Platform>(PLATFORMS.filter((p) => !!userCache[p]))
+    return mergeTracks(tracks, loggedIn)
+  })
+
+  ipcMain.handle('lyric:get', async (_e, track: Track) => {
+    const cookies = sessionStore.get(track.platform)?.cookies ?? {}
+    try {
+      return (await adapters[track.platform].lyric?.(track, cookies)) ?? null
     } catch {
       return null
     }

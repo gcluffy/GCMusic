@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import Icon from './Icon.vue'
 import { useSessionStore } from '../stores/session'
 import type { Platform, QrSession } from '../types'
 
@@ -159,16 +160,18 @@ onBeforeUnmount(stop)
         <template v-else-if="qr">
           <img :src="qr.qrDataUrl" class="qr-img" :class="{ dim: state !== 'waiting' && state !== 'scanned' }" alt="登录二维码" />
           <div v-if="state === 'scanned'" class="qr-overlay">
-            <div class="overlay-icon">📱</div>
+            <div class="overlay-icon"><Icon name="phone" :size="30" /></div>
             <div>已扫码</div>
             <div class="overlay-sub">请在手机上确认登录</div>
           </div>
           <div v-else-if="state === 'success'" class="qr-overlay">
-            <div class="overlay-icon">✅</div>
+            <div class="overlay-icon ok"><Icon name="check" :size="30" /></div>
             <div>登录成功</div>
           </div>
           <div v-else-if="state === 'expired' || state === 'refused' || state === 'error'" class="qr-overlay">
-            <div class="overlay-icon">{{ state === 'refused' ? '🚫' : '⚠️' }}</div>
+            <div class="overlay-icon warn">
+              <Icon :name="state === 'refused' ? 'ban' : 'alert'" :size="30" />
+            </div>
             <div>{{ state === 'expired' ? '二维码已过期' : state === 'refused' ? '已取消登录' : '出错了' }}</div>
             <button class="primary" @click="start">刷新二维码</button>
           </div>
@@ -194,7 +197,7 @@ onBeforeUnmount(stop)
 .card {
   background: var(--bg-card);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-m);
   padding: 18px;
   display: flex;
   flex-direction: column;
@@ -308,7 +311,14 @@ onBeforeUnmount(stop)
 }
 
 .overlay-icon {
-  font-size: 28px;
+  color: var(--text);
+  line-height: 0;
+}
+.overlay-icon.ok {
+  color: var(--green);
+}
+.overlay-icon.warn {
+  color: var(--yellow);
 }
 
 .overlay-sub {
