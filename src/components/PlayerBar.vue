@@ -36,13 +36,13 @@ function onQuality(e: Event) {
   void player.setQuality((e.target as HTMLSelectElement).value as Quality)
 }
 
-let lastVolume = 0.8
+let lastVolume = 0.1
 function toggleMute() {
   if (player.volume > 0) {
     lastVolume = player.volume
     player.setVolume(0)
   } else {
-    player.setVolume(lastVolume || 0.8)
+    player.setVolume(lastVolume || 0.1)
   }
 }
 
@@ -66,7 +66,7 @@ function toggleQueue() {
   <div class="player-bar">
     <!-- 左：曲目信息 + 收藏 -->
     <div class="track-info">
-      <button class="cover-btn" title="打开歌词" @click="toggleLyrics">
+      <button class="cover-btn" :title="player.lyricsOpen ? '收起播放界面' : '打开播放界面'" @click="toggleLyrics">
         <img v-if="cover" class="cover" :src="cover" alt="" />
         <div v-else class="cover placeholder"><Icon name="music" :size="20" /></div>
       </button>
@@ -134,7 +134,7 @@ function toggleQueue() {
 
     <!-- 右：歌词 / 音质 / 音量 / 队列 -->
     <div class="right">
-      <button class="icon-btn" :class="{ active: player.lyricsOpen }" title="歌词" @click="toggleLyrics">
+      <button class="icon-btn" :class="{ active: player.lyricsOpen }" title="播放界面 / 歌词" @click="toggleLyrics">
         <Icon name="lyric" :size="17" />
       </button>
       <select class="styled quality" :value="player.quality" title="音质" @change="onQuality">

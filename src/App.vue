@@ -5,7 +5,7 @@ import FavoritesView from './views/FavoritesView.vue'
 import ChartsView from './views/ChartsView.vue'
 import PlayerBar from './components/PlayerBar.vue'
 import QueueDrawer from './components/QueueDrawer.vue'
-import LyricsDrawer from './components/LyricsDrawer.vue'
+import NowPlaying from './components/NowPlaying.vue'
 import LoginModal from './components/LoginModal.vue'
 import SettingsModal from './components/SettingsModal.vue'
 import Icon from './components/Icon.vue'
@@ -102,7 +102,7 @@ const navItems: { id: View; label: string; icon: string }[] = [
     </div>
 
     <QueueDrawer />
-    <LyricsDrawer />
+    <NowPlaying />
     <LoginModal v-if="loginOpen" @close="loginOpen = false" />
     <SettingsModal v-if="settingsOpen" @close="settingsOpen = false" />
 

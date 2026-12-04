@@ -27,7 +27,7 @@ export const usePlayerStore = defineStore('player', {
     playing: false,
     progress: 0,
     duration: 0,
-    volume: 0.8,
+    volume: 0.1,
     quality: 'lossless' as Quality,
     queueOpen: false,
     lyricsOpen: false,
