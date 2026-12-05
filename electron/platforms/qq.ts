@@ -4,7 +4,7 @@
  * 支持两种扫码方式: 微信扫码(wx, 默认) / QQ扫码(qq)
  * 凭证: musicid + musickey（cookie 形态 qqmusic_uin / qqmusic_key / qm_keyst）
  */
-import { randomUUID } from 'node:crypto'
+import { randomUUID, createHash } from 'node:crypto'
 import QRCode from 'qrcode'
 import { http, HttpTimeoutError } from './http'
 import type { PlatformAdapter, QrSession, QrPollResult, UserInfo, Track, PlayUrl, Quality, ChartInfo } from './types'
@@ -12,6 +12,21 @@ import type { PlatformAdapter, QrSession, QrPollResult, UserInfo, Track, PlayUrl
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
 const MUSICU = 'https://u.y.qq.com/cgi-bin/musicu.fcg'
+const MUSICS = 'https://u.y.qq.com/cgi-bin/musics.fcg'
+
+/* QQ 音乐客户端 zzc 签名：musics.fcg 需携带 sign，匿名搜索据此放行 */
+const ZZC_P1 = [23, 14, 6, 36, 16, 7, 19]
+const ZZC_P2 = [16, 1, 32, 12, 19, 27, 8, 5]
+const ZZC_SC = [89, 39, 179, 150, 218, 82, 58, 252, 177, 52, 186, 123, 120, 64, 242, 133, 143, 161, 121, 179]
+function zzcSign(payload: string): string {
+  const hex = createHash('sha1').update(payload, 'utf8').digest('hex').toUpperCase()
+  const part1 = ZZC_P1.map((i) => hex[i]).join('')
+  const part2 = ZZC_P2.map((i) => hex[i]).join('')
+  const part3 = Buffer.alloc(20)
+  for (let i = 0; i < ZZC_SC.length; i++) part3[i] = ZZC_SC[i] ^ parseInt(hex.slice(i * 2, i * 2 + 2), 16)
+  const b64 = part3.toString('base64').replace(/[\\/+=]/g, '')
+  return `zzc${part1}${b64}${part2}`.toLowerCase()
+}
 const WX_APPID = 'wx48db31d50e334801'
 
 function hash33(s: string, h = 0): number {
@@ -163,7 +178,7 @@ export class QQAdapter implements PlatformAdapter {
     return { code: req.code ?? body?.code ?? -1, data: req.data }
   }
 
-  /** 桌面端公参（ct19/cv2201/guid）：搜索等接口在 web 公参下会被风控返回空/2001 */
+  /** 桌面端公参（ct19/cv2201/guid）+ zzc 签名走 musics.fcg：匿名搜索可稳定返回结果 */
   private async musicuDesktop(
     module: string,
     method: string,
@@ -187,7 +202,8 @@ export class QQAdapter implements PlatformAdapter {
           qqmusic_key: cred.musickey
         }
       : {}
-    const res = await http(MUSICU, {
+    const bodyStr = JSON.stringify({ comm, req: { module, method, param } })
+    const res = await http(`${MUSICS}?_=${Date.now()}&sign=${zzcSign(bodyStr)}`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -196,7 +212,7 @@ export class QQAdapter implements PlatformAdapter {
         'User-Agent': UA
       },
       cookies,
-      body: JSON.stringify({ comm, req: { module, method, param } }),
+      body: bodyStr,
       timeoutMs: 15000
     })
     const body = res.json<any>()
@@ -534,7 +550,7 @@ export class QQAdapter implements PlatformAdapter {
       }
       if (attempt < 2) await new Promise((r) => setTimeout(r, 600 * (attempt + 1)))
     }
-    throw new Error(cookies && Object.keys(cookies).length ? '登录已过期或搜索受限，请重新扫码' : '搜索受限，请稍后重试')
+    throw new Error('QQ音乐搜索暂时受限，请稍后重试')
   }
 
   private mapSong(s: any): Track {
