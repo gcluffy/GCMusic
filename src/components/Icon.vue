@@ -27,6 +27,7 @@ const paths: Record<string, string> = {
   phone: `<rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/>`,
   ban: `<circle cx="12" cy="12" r="10"/><path d="m5.5 5.5 13 13"/>`,
   'chevron-down': `<path d="m6 9 6 6 6-6"/>`,
+  clock: `<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>`,
   keyboard: `<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01"/><path d="M10 10h.01"/><path d="M14 10h.01"/><path d="M18 10h.01"/><path d="M8 14h8"/>`
 }
 </script>
