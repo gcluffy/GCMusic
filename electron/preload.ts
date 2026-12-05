@@ -8,6 +8,7 @@ const api = {
   logout: (platform: string) => ipcRenderer.invoke('login:logout', platform),
   searchAggregate: (keyword: string, page?: number) => ipcRenderer.invoke('search:aggregate', keyword, page),
   resolvePlay: (track: unknown, quality: string) => ipcRenderer.invoke('play:resolve', track, quality),
+  freeResolve: (track: unknown) => ipcRenderer.invoke('play:freeResolve', track),
   settingsGet: () => ipcRenderer.invoke('settings:get'),
   settingsSet: (settings: unknown) => ipcRenderer.invoke('settings:set', settings),
   favoritesList: () => ipcRenderer.invoke('favorites:list'),

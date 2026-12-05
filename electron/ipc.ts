@@ -9,7 +9,8 @@ import { favoritesStore } from './core/favorites-store'
 import { refreshProxy } from './core/net'
 import { rebindHotkeys, setHotkeyHandler } from './core/hotkeys'
 import { mergeTracks } from './core/source-resolver'
-import { resolveAndCache, setUrlResolver } from './core/audio-proxy'
+import { resolveAndCache, cacheFreeUrl, setUrlResolver } from './core/audio-proxy'
+import { resolveFree, type FreeResult } from './core/free-source'
 import { rateLimited } from './core/rate-limiter'
 import type { PlayUrl, Quality, SongGroup, Track } from './platforms/types'
 
@@ -20,6 +21,17 @@ const adapters: Record<Platform, PlatformAdapter> = {
 }
 
 const userCache: Partial<Record<Platform, UserInfo | null>> = {}
+
+function freeToPlayUrl(f: FreeResult): PlayUrl {
+  return {
+    url: f.url,
+    headers: f.headers,
+    quality: f.quality,
+    bitrate: f.bitrate,
+    isTrial: f.isTrial,
+    expiresAt: Date.now() + f.ttlMs
+  }
+}
 
 export interface SessionSnapshot {
   hasSession: boolean
@@ -154,6 +166,21 @@ export function registerIpc(win: BrowserWindow): void {
     const cookies = sessionStore.get(track.platform)?.cookies ?? {}
     try {
       return await resolveAndCache(track, quality, cookies)
+    } catch {
+      return null
+    }
+  })
+
+  /** 免费解析备选音源：平台候选失败/仅试听时兜底，返回 gcmedia 透传地址 */
+  ipcMain.handle('play:freeResolve', async (_e, track: Track) => {
+    try {
+      const free = await resolveFree(track)
+      if (!free) return null
+      const refresh = async () => {
+        const again = await resolveFree(track)
+        return again ? freeToPlayUrl(again) : null
+      }
+      return cacheFreeUrl(freeToPlayUrl(free), refresh, free.source)
     } catch {
       return null
     }

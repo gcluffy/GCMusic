@@ -43,6 +43,8 @@ export interface ResolveResult {
   quality: Quality
   bitrate?: number
   isTrial: boolean
+  /** 备选音源来源标签（平台源为空） */
+  source?: string
 }
 
 export interface SearchResult {
@@ -120,6 +122,7 @@ export interface GcMusicApi {
   logout(platform: Platform): Promise<SessionMap>
   searchAggregate(keyword: string, page?: number): Promise<SearchResult>
   resolvePlay(track: Track, quality: Quality): Promise<ResolveResult | null>
+  freeResolve(track: Track): Promise<ResolveResult | null>
   settingsGet(): Promise<Settings>
   settingsSet(settings: Settings): Promise<Settings>
   favoritesList(): Promise<SongGroup[]>

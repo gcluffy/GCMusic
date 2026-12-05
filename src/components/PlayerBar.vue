@@ -86,6 +86,9 @@ function toggleQueue() {
           <span v-if="player.currentResult" class="quality-text nums">
             {{ QUALITY_LABELS[player.currentResult.quality] }}
           </span>
+          <span v-if="player.currentResult?.source" class="free-tag" :title="'免费解析备选音源：' + player.currentResult.source">
+            备选 · {{ player.currentResult.source }}
+          </span>
         </div>
       </div>
       <div class="text" v-else>
@@ -239,6 +242,16 @@ function toggleQueue() {
   flex-shrink: 0;
   color: var(--text-faint);
   font-size: 11px;
+}
+.free-tag {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-radius: 6px;
+  padding: 1px 6px;
+  white-space: nowrap;
 }
 .like.liked {
   color: var(--red);

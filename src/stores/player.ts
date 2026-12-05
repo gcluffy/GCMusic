@@ -65,6 +65,26 @@ export const usePlayerStore = defineStore('player', {
       const group = this.queue[this.currentIndex]
       if (!group) return
       this.resolving = true
+
+      const begin = async (i: number, track: Track, result: ResolveResult) => {
+        this.candidateIndex = i
+        this.currentTrack = track
+        this.currentResult = result
+        this.progress = 0
+        this.duration = track.durationMs / 1000
+        switching = true
+        audio.src = result.src
+        audio.volume = this.volume
+        try {
+          await audio.play()
+        } catch {
+          /* 播放失败交给 error 事件处理 */
+        }
+        switching = false
+        this.resolving = false
+      }
+
+      let trialFallback: { i: number; track: Track; result: ResolveResult } | null = null
       for (let i = startIdx; i < group.candidates.length; i++) {
         const track = group.candidates[i]
         let result: ResolveResult | null = null
@@ -76,28 +96,37 @@ export const usePlayerStore = defineStore('player', {
           this.toast(`取址异常: ${e?.message ?? e}`)
         }
         if (token !== playToken) return
-        const isLast = i === group.candidates.length - 1
-        if (result && (!result.isTrial || isLast)) {
-          this.candidateIndex = i
-          this.currentTrack = track
-          this.currentResult = result
-          this.progress = 0
-          this.duration = track.durationMs / 1000
-          switching = true
-          audio.src = result.src
-          audio.volume = this.volume
-          try {
-            await audio.play()
-          } catch {
-            /* 播放失败交给 error 事件处理 */
-          }
-          switching = false
-          this.resolving = false
+        if (result && !result.isTrial) {
+          await begin(i, track, result)
           if (i > 0) this.toast(`已换源至${PLATFORM_NAMES[track.platform]}`)
-          if (result.isTrial) this.toast('未登录该平台，仅播放试听片段')
           return
         }
+        if (result && result.isTrial && !trialFallback) {
+          trialFallback = { i, track, result }
+        }
       }
+
+      // 平台候选均无完整音源：尝试免费解析备选音源
+      const rep = group.candidates[0]
+      let free: ResolveResult | null = null
+      try {
+        free = await window.gcmusic.freeResolve(toRaw(rep))
+      } catch {
+        free = null
+      }
+      if (token !== playToken) return
+      if (free) {
+        await begin(0, rep, free)
+        this.toast(`已使用备选音源 · ${free.source ?? '免费解析'}`)
+        return
+      }
+      // 备选也失败：退回试听片段
+      if (trialFallback) {
+        await begin(trialFallback.i, trialFallback.track, trialFallback.result)
+        this.toast('未登录该平台，仅播放试听片段')
+        return
+      }
+
       this.resolving = false
       if (token !== playToken) return
       this.toast(`《${group.candidates[0].name}》暂时无法播放，已跳过`)

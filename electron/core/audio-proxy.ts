@@ -9,9 +9,9 @@ import { pfetch } from './net'
 import type { Platform, PlayUrl, Quality, Track } from '../platforms/types'
 
 interface CacheEntry {
-  track: Track
-  cookies: Record<string, string>
   playUrl: PlayUrl
+  /** 过期/403 时重新取址；平台源走 resolver，免费源走解析闭包 */
+  refresh: (() => Promise<PlayUrl | null>) | null
 }
 
 export interface ResolveResult {
@@ -19,6 +19,8 @@ export interface ResolveResult {
   quality: Quality
   bitrate?: number
   isTrial: boolean
+  /** 备选音源来源标签（平台源为空） */
+  source?: string
 }
 
 type UrlResolver = (track: Track, quality: Quality, cookies: Record<string, string>) => Promise<PlayUrl | null>
@@ -44,8 +46,24 @@ export async function resolveAndCache(
   if (!resolver) return null
   const playUrl = await resolver(track, quality, cookies)
   if (!playUrl) return null
+  const r = resolver
+  return storeEntry(playUrl, () => (r ? r(track, quality, cookies) : Promise.resolve(null)))
+}
+
+/** 缓存免费解析得到的任意上游地址（透传模式），refresh 用于过期重取 */
+export function cacheFreeUrl(
+  playUrl: PlayUrl,
+  refresh: (() => Promise<PlayUrl | null>) | null,
+  source: string
+): ResolveResult {
+  const result = storeEntry(playUrl, refresh)
+  result.source = source
+  return result
+}
+
+function storeEntry(playUrl: PlayUrl, refresh: (() => Promise<PlayUrl | null>) | null): ResolveResult {
   const id = randomUUID()
-  cache.set(id, { track, cookies, playUrl })
+  cache.set(id, { playUrl, refresh })
   // 控制缓存规模
   if (cache.size > 60) {
     const oldest = cache.keys().next().value
@@ -72,8 +90,8 @@ export function registerAudioProtocol(): void {
       let upstream = await fetchUpstream(entry, range)
       const expired = Date.now() > entry.playUrl.expiresAt
       if (upstream.status === 403 || upstream.status === 404 || upstream.status === 410 || expired) {
-        if (resolver) {
-          const fresh = await resolver(entry.track, entry.playUrl.quality, entry.cookies)
+        if (entry.refresh) {
+          const fresh = await entry.refresh()
           if (fresh) {
             entry.playUrl = fresh
             upstream = await fetchUpstream(entry, range)
