@@ -393,7 +393,7 @@ onBeforeUnmount(() => {
 
 .list-head {
   display: grid;
-  grid-template-columns: 40px 44px minmax(180px, 2fr) minmax(90px, 1fr) auto 52px auto;
+  grid-template-columns: 40px 44px minmax(180px, 2fr) minmax(90px, 1fr) 150px 52px 64px;
   gap: 12px;
   padding: 0 10px 8px;
   font-size: 11px;
@@ -403,11 +403,5 @@ onBeforeUnmount(() => {
 }
 .list-head .right {
   text-align: right;
-}
-.list-head span:nth-child(5) {
-  min-width: 128px;
-}
-.list-head span:nth-child(7) {
-  min-width: 66px;
 }
 </style>

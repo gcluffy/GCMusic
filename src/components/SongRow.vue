@@ -101,7 +101,8 @@ function onPlay() {
 <style scoped>
 .song-row {
   display: grid;
-  grid-template-columns: 40px 44px minmax(180px, 2fr) minmax(90px, 1fr) auto 52px auto;
+  /* 来源/操作列固定宽：徽章数量不同也不影响各行列对齐 */
+  grid-template-columns: 40px 44px minmax(180px, 2fr) minmax(90px, 1fr) 150px 52px 64px;
   align-items: center;
   gap: 12px;
   padding: 7px 10px;
@@ -254,6 +255,8 @@ function onPlay() {
 .badges {
   display: flex;
   gap: 4px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .duration {
@@ -265,6 +268,7 @@ function onPlay() {
 .actions {
   display: flex;
   gap: 2px;
+  justify-content: flex-end;
 }
 .like.liked {
   color: var(--red);
