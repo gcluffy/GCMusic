@@ -301,6 +301,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   justify-content: space-between;
   padding: 16px 24px 0;
   flex-shrink: 0;
+  width: 100%;
+  max-width: 1560px;
+  margin: 0 auto;
 }
 .np-label {
   font-size: 12px;
@@ -315,11 +318,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 .np-body {
   flex: 1;
   display: grid;
-  grid-template-columns: minmax(300px, 420px) 1fr;
-  gap: 56px;
+  grid-template-columns: minmax(300px, 42%) 1fr;
+  gap: clamp(32px, 5vw, 72px);
   align-items: center;
-  padding: 12px 72px;
+  padding: 12px clamp(24px, 5vw, 72px);
   min-height: 0;
+  width: 100%;
+  max-width: 1560px;
+  margin: 0 auto;
 }
 
 .np-left {
@@ -339,8 +345,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   transform: scale(1.02);
 }
 .big-cover {
-  width: min(320px, 26vw);
-  height: min(320px, 26vw);
+  width: clamp(240px, 26vw, 440px);
+  height: clamp(240px, 26vw, 440px);
   border-radius: 18px;
   object-fit: cover;
   display: block;
@@ -353,7 +359,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   color: var(--text-faint);
 }
 .np-title {
-  font-size: 22px;
+  font-size: clamp(20px, 1.6vw, 28px);
   font-weight: 700;
   text-align: center;
   max-width: 100%;
@@ -419,10 +425,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
 .np-controls {
   flex-shrink: 0;
-  padding: 10px 72px 22px;
+  padding: 10px clamp(24px, 5vw, 72px) 22px;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  width: 100%;
+  max-width: 1560px;
+  margin: 0 auto;
 }
 .seek-row {
   display: flex;
