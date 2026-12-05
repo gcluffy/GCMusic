@@ -163,6 +163,47 @@ export class QQAdapter implements PlatformAdapter {
     return { code: req.code ?? body?.code ?? -1, data: req.data }
   }
 
+  /** 桌面端公参（ct19/cv2201/guid）：搜索等接口在 web 公参下会被风控返回空/2001 */
+  private async musicuDesktop(
+    module: string,
+    method: string,
+    param: Record<string, unknown>,
+    cred: Credential | null
+  ): Promise<{ code: number; data?: any }> {
+    const gtk = cred?.musickey ? hash33(cred.musickey, 5381) : 5381
+    const comm: Record<string, unknown> = {
+      ct: 19,
+      cv: 2201,
+      chid: '0',
+      uin: cred?.musicid ?? 0,
+      g_tk: gtk,
+      guid: this.guid.toUpperCase()
+    }
+    const cookies: Record<string, string> = cred
+      ? {
+          uin: String(cred.musicid),
+          qqmusic_uin: String(cred.musicid),
+          qm_keyst: cred.musickey,
+          qqmusic_key: cred.musickey
+        }
+      : {}
+    const res = await http(MUSICU, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Referer: 'https://y.qq.com/',
+        Origin: 'https://y.qq.com',
+        'User-Agent': UA
+      },
+      cookies,
+      body: JSON.stringify({ comm, req: { module, method, param } }),
+      timeoutMs: 15000
+    })
+    const body = res.json<any>()
+    const req = body?.req ?? body?.req_1 ?? {}
+    return { code: req.code ?? body?.code ?? -1, data: req.data }
+  }
+
   async createQrLogin(mode: string = 'wx'): Promise<QrSession> {
     if (mode === 'qq') return this.createQQQr()
     return this.createWxQr()
@@ -466,25 +507,34 @@ export class QQAdapter implements PlatformAdapter {
   }
 
   async search(keyword: string, page: number, cookies: Record<string, string>): Promise<Track[]> {
-    const cred = cookiesToCredential(cookies)
-    const req = await this.musicu(
-      'music.adaptor.SearchAdaptor',
-      'do_search_v2',
-      {
-        searchid: this.searchId(),
-        search_type: 100,
-        page_num: 30,
-        query: keyword,
-        page_id: page,
-        highlight: false,
-        grp: true
-      },
-      { credential: cred }
-    )
-    if (req.code !== 0) return []
-    const container = req.data?.body?.item_song
-    const list = container?.list ?? container?.items ?? (Array.isArray(container) ? container : [])
-    return list.map((s: any) => this.mapSong(s))
+    let cred = cookiesToCredential(cookies)
+    const param = {
+      searchid: this.searchId(),
+      query: keyword,
+      page_num: page,
+      num_per_page: 30,
+      search_type: 0,
+      highlight: false,
+      grp: true
+    }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const req = await this.musicuDesktop('music.search.SearchCgiService', 'DoSearchForQQMusicDesktop', param, cred)
+      // code 0 即成功（空列表代表确实无结果）；非 0 多为风控/凭证失效，重试或刷新
+      if (req.code === 0) {
+        const list = req.data?.body?.song?.list ?? []
+        return list.map((s: any) => this.mapSong(s))
+      }
+      if (attempt === 0 && cred && this.refreshSession) {
+        try {
+          const fresh = await this.refreshSession(cookies)
+          if (fresh) cred = cookiesToCredential(fresh)
+        } catch {
+          // 刷新失败继续按匿名重试
+        }
+      }
+      if (attempt < 2) await new Promise((r) => setTimeout(r, 600 * (attempt + 1)))
+    }
+    throw new Error(cookies && Object.keys(cookies).length ? '登录已过期或搜索受限，请重新扫码' : '搜索受限，请稍后重试')
   }
 
   private mapSong(s: any): Track {
